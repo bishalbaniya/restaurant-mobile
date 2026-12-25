@@ -1,0 +1,27 @@
+name: mobile
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: {bun-version: 1.3.14}
+      - run: bun install --frozen-lockfile
+      - run: bun run contracts && git diff --exit-code -- src/types/api/schema.ts
+      - run: bun run check
+      - run: bun run test
+      - run: bun run build
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+      - run: bun run apk:debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile
+          path: android/app/build/outputs/apk/debug/*.apk
