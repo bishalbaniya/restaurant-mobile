@@ -94,6 +94,7 @@ export default function Home() {
           <Kitchen session={session} exit={exit} />
         ) : (
           <Service
+            refresh={refresh}
             key={session.employee + "-" + session.branchId + "-" + session.role}
             session={session}
             exit={exit}

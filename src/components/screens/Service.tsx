@@ -1,4 +1,4 @@
-import { Team } from "./Team";
+import Manage from "./Manage";
 import { useState, useEffect } from "react";
 import { Text, Pressable, FlatList, View, BackHandler } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,10 +12,12 @@ import { Action } from "../ui/Action";
 import { Checkout } from "./Checkout";
 import { Composer } from "./Composer";
 export default function Service({
+  refresh,
   session,
   exit,
 }: {
   session: Session;
+  refresh: () => Promise<void>;
   exit: (change?: boolean) => void;
 }) {
   const client = useQueryClient();
@@ -33,7 +35,7 @@ export default function Service({
             "Orders",
             "Checkout",
             "Receipts",
-            ...(session.owner ? ["Team"] : []),
+            ...(["admin", "manager"].includes(session.role) ? ["Manage"] : []),
           ];
   const [tab, go] = useState(tabs[0]);
   const [busy, wait] = useState(false),
@@ -121,7 +123,7 @@ export default function Service({
     <>
       <View style={s.row}>
         <Text numberOfLines={1} style={[s.muted, { flex: 1 }]}>
-          {session.restaurant} · {session.branch}
+          {session.branch} · {session.restaurant}
         </Text>
         <Text style={s.link} onPress={() => exit(true)}>
           Switch restaurant
@@ -143,8 +145,8 @@ export default function Service({
           {message}
         </Text>
       )}
-      {tab === "Team" && session.owner ? (
-        <Team session={session} />
+      {tab === "Manage" && ["manager", "admin"].includes(session.role) ? (
+        <Manage session={session} refresh={refresh} />
       ) : tab === "Tables" ? (
         <>
           {!basket && (

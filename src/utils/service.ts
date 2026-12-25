@@ -30,18 +30,22 @@ export function payload({ destination, names, sent, ...draft }: Basket) {
 }
 export function affected(topic: string) {
   switch (topic) {
+    case "menu":
+      return ["menu", "catalog"];
+    case "layout":
+      return ["layout", "tables"];
     case "orders":
-      return ["kitchen", "orders", "tables"];
+      return ["kitchen", "orders", "tables", "layout"];
     case "kitchen":
       return ["kitchen", "orders"];
     case "service":
       return ["orders"];
     case "payments":
-      return ["bills", "receipts", "tables", "orders"];
+      return ["bills", "receipts", "tables", "orders", "layout"];
     case "checkout":
-      return ["bills", "orders", "tables"];
+      return ["bills", "orders", "tables", "layout"];
     case "connected":
-      return ["kitchen", "orders", "tables", "bills", "receipts"];
+      return ["kitchen", "orders", "tables", "bills", "receipts", "layout"];
     default:
       return [];
   }
