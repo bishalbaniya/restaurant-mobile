@@ -1,17 +1,27 @@
 {
   "expo": {
-    "name": "Baresto",
+    "name": "Restaurant Manager",
     "slug": "baresto-kitchen",
     "scheme": "baresto",
     "android": {
-      "package": "np.baresto.kitchen"
+      "package": "np.baresto.kitchen",
+      "permissions": [
+        "android.permission.VIBRATE"
+      ]
     },
     "plugins": [
       "expo-router",
       "expo-secure-store",
       "expo-sqlite",
       "expo-font",
-      "./plugins/release.cjs"
+      "./plugins/release.cjs",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ]
     ]
   }
 }

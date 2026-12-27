@@ -5,16 +5,18 @@ import {
   View,
   Pressable,
   ActivityIndicator,
+  ScrollView,
 } from "react-native";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { api, Line, Session } from "../../api/core/client";
 import { s, green } from "../../theme/styles";
+import { WorkspaceHeader } from "../ui/WorkspaceHeader";
 export default function Kitchen({
   session,
   exit,
 }: {
   session: Session;
-  exit: (change?: boolean) => Promise<void>;
+  exit: () => Promise<void>;
 }) {
   const [station, filter] = useState("All");
   const q = useQuery({
@@ -37,44 +39,53 @@ export default function Kitchen({
   const lines = q.data?.filter(
     (i) => station === "All" || station === i.station,
   );
+  const tickets = new Map<string, Line[]>();
+  for (const line of lines ?? []) {
+    if (!tickets.has(line.ticket)) tickets.set(line.ticket, []);
+    tickets.get(line.ticket)!.push(line);
+  }
+  const stations = Array.from(
+    new Set(["All", station, ...(q.data ?? []).map((i) => i.station)]),
+  );
   return (
     <>
-      <View style={s.row}>
-        <Text style={[s.muted, { flex: 1 }]}>
-          {session.restaurant} · {session.branch}
-        </Text>
-        <Text onPress={() => exit()} style={s.link}>
-          Sign out
-        </Text>
-      </View>
-      <Text style={s.heading}>Kitchen queue</Text>
-      <View style={s.row}>
-        {Array.from(
-          new Set(["All", station, ...(q.data ?? []).map((i) => i.station)]),
-        ).map((name) => (
-          <Pressable
-            key={name}
-            onPress={() => filter(name)}
-            style={{ flex: 1, paddingVertical: 16 }}
-          >
-            <Text
-              style={[
-                s.text,
-                {
-                  textTransform: "capitalize",
-                  textAlign: "center",
-                  color: station === name ? green : "#5f716a",
-                  borderBottomWidth: station === name ? 3 : 0,
-                  borderColor: green,
-                  paddingBottom: 8,
-                },
+      <WorkspaceHeader session={session} exit={exit} />
+      <Text
+        accessibilityRole="header"
+        style={[s.heading, { marginBottom: 12 }]}
+      >
+        Kitchen
+      </Text>
+      {stations.length > 1 && (
+        <ScrollView
+          horizontal
+          contentContainerStyle={{ gap: 4 }}
+          style={{ flexGrow: 0, marginBottom: 12 }}
+        >
+          {stations.map((name) => (
+            <Pressable
+              key={name}
+              accessibilityRole="button"
+              accessibilityState={{ selected: station === name }}
+              onPress={() => filter(name)}
+              style={({ pressed }) => [
+                s.navButton,
+                (pressed || station === name) && s.selected,
               ]}
             >
-              {name}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+              <Text
+                style={[
+                  s.navLabel,
+                  { textTransform: "capitalize" },
+                  station === name && s.selectedLabel,
+                ]}
+              >
+                {name}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
       {action.isError && (
         <Text style={s.error} onPress={() => action.reset()}>
           Update uncertain. Check the queue. Dismiss
@@ -88,14 +99,14 @@ export default function Kitchen({
         <ActivityIndicator color={green} />
       ) : (
         <FlatList
-          data={lines}
-          keyExtractor={(i) => i.id}
+          data={Array.from(tickets.values())}
+          keyExtractor={([i]) => i.ticket}
           refreshing={q.isRefetching}
           onRefresh={() => q.refetch()}
           ListEmptyComponent={
             <Text style={s.muted}>No tickets waiting at this station.</Text>
           }
-          renderItem={({ item: i }) => (
+          renderItem={({ item: [i, ...rest] }) => (
             <View style={s.card}>
               <View style={s.row}>
                 <Text style={s.text}>
@@ -103,32 +114,44 @@ export default function Kitchen({
                 </Text>
                 <Text style={s.muted}>{i.minutes} min</Text>
               </View>
-              {i.priority && <Text style={s.error}>Priority</Text>}
-              <Text style={s.title}>
-                {i.quantity} × {i.dish}
-              </Text>
-              <Text style={s.muted}>
-                {[i.station, ...i.modifiers, i.notes]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                disabled={action.isPending}
-                style={s.button}
-                onPress={() => action.mutate(i)}
-              >
-                <Text style={s.label}>
-                  {i.status === "pending" ? "Start preparing" : "Mark ready"}
-                </Text>
-              </Pressable>
+              {i.priority && <Text style={s.error}>● Priority</Text>}
+              {!!i.orderNote && <Text style={s.text}>{i.orderNote}</Text>}
+              {[i, ...rest].map((i) => (
+                <View
+                  key={i.id}
+                  style={{
+                    gap: 8,
+                    borderTopWidth: 1,
+                    borderColor: "#dde1e8",
+                    paddingTop: 10,
+                  }}
+                >
+                  <Text style={s.title}>
+                    {i.quantity} × {i.dish}
+                  </Text>
+                  <Text style={s.muted}>
+                    {[i.station, ...i.modifiers, i.notes]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={action.isPending}
+                    style={[s.button, { backgroundColor: session.color }]}
+                    onPress={() => action.mutate(i)}
+                  >
+                    <Text style={s.label}>
+                      {i.status === "pending"
+                        ? "Start preparing"
+                        : "Mark ready"}
+                    </Text>
+                  </Pressable>
+                </View>
+              ))}
             </View>
           )}
         />
       )}
-      <Text style={s.link} onPress={() => exit(true)}>
-        Switch restaurant
-      </Text>
     </>
   );
 }

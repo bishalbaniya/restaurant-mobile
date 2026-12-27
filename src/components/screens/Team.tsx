@@ -15,11 +15,20 @@ import type { Session, TeamCommand, TeamData } from "../../types/api";
 import { api } from "../../api/core/client";
 import { s } from "../../theme/styles";
 import { Action } from "../ui/Action";
+type Update =
+  TeamCommand | { kind: "remove"; target: "branch" | "staff"; id: string };
 type Member = TeamData["staff"][number];
 type Branch = TeamData["branches"][number];
 type Editor =
   { kind: "staff"; member?: Member } | { kind: "branch"; branch?: Branch };
-export function Team({ session }: { session: Session }) {
+export function Team({
+  session,
+  exit,
+}: {
+  session: Session;
+  exit: () => void;
+}) {
+  const [self, own] = useState(false);
   const client = useQueryClient();
   const [offset, page] = useState(0),
     [q, search] = useState(""),
@@ -93,8 +102,12 @@ export function Team({ session }: { session: Session }) {
             <Pressable
               key={member.id}
               style={s.card}
-              disabled={member.id === session.employee}
-              onPress={() => edit({ kind: "staff", member })}
+
+              onPress={() =>
+                member.id === session.employee
+                  ? own(true)
+                  : edit({ kind: "staff", member })
+              }
             >
               <Text style={s.title}>
                 {member.username}
@@ -128,13 +141,25 @@ export function Team({ session }: { session: Session }) {
           </View>
         </>
       )}
+      {self && (
+        <MyAccount session={session} close={() => own(false)} exit={exit} />
+      )}
       {editor && (
         <Edit
           editor={editor}
           branches={data.branches}
           close={() => edit(null)}
           save={async (command) => {
-            await api("team", session.token, command);
+            if ("target" in command)
+              await api("dining", session.token, command);
+            else
+              await api(
+                "team",
+                session.token,
+                command.action === "create" || command.action === "reset"
+                  ? { ...command, direct: true }
+                  : command,
+              );
             edit(null);
             page(0);
             search("");
@@ -153,7 +178,7 @@ function Edit({
 }: {
   editor: Editor;
   branches: Branch[];
-  save: (c: TeamCommand) => Promise<void>;
+  save: (c: Update) => Promise<void>;
   close: () => void;
 }) {
   const member = editor.kind === "staff" ? editor.member : undefined,
@@ -170,10 +195,14 @@ function Edit({
   const [password, pass] = useState(""),
     [busy, wait] = useState(false),
     [error, show] = useState("");
-  async function send(command: TeamCommand) {
+  async function send(command: Update) {
     if (busy) return;
-    if ("password" in command && command.password.trim().length < 12)
-      return show("Use at least 12 characters.");
+    if (
+      "password" in command &&
+      command.password &&
+      command.password.trim().length < 8
+    )
+      return show("Use at least 8 characters.");
     wait(true);
     show("");
     try {
@@ -187,7 +216,7 @@ function Edit({
       wait(false);
     }
   }
-  function confirm(command: TeamCommand) {
+  function confirm(command: Update) {
     Alert.alert(
       "Confirm employee change",
       "This will sign the employee out on all devices.",
@@ -199,6 +228,7 @@ function Edit({
           onPress: () => void send(command),
         },
       ],
+      { cancelable: true },
     );
   }
   function submit() {
@@ -319,7 +349,7 @@ function Edit({
               ) : (
                 <TextInput
                   style={s.input}
-                  placeholder="Temporary password · 12+ characters"
+                  placeholder="Password · 8+ characters"
                   secureTextEntry
                   value={password}
                   onChangeText={pass}
@@ -344,7 +374,7 @@ function Edit({
               />
               <TextInput
                 style={s.input}
-                placeholder="Temporary password · 12+ characters"
+                placeholder="Password · 8+ characters"
                 secureTextEntry
                 value={password}
                 onChangeText={pass}
@@ -363,7 +393,110 @@ function Edit({
               />
             </>
           )}
+          {(member || site) && (
+            <Action
+              title={member ? "Remove employee" : "Remove branch"}
+              secondary
+              disabled={busy}
+              onPress={() =>
+                Alert.alert(
+                  "Remove " + name + "?",
+                  "Finish open orders and move staff before removing a branch.",
+                  [
+                    { text: "Cancel" },
+                    {
+                      text: "Remove",
+                      style: "destructive",
+                      onPress: () =>
+                        send({
+                          kind: "remove",
+                          target: member ? "staff" : "branch",
+                          id: (member || site)!.id,
+                        }),
+                    },
+                  ],
+                  { cancelable: true },
+                )
+              }
+            />
+          )}
           {!!error && <Text style={s.error}>{error}</Text>}
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+function MyAccount({
+  session,
+  exit,
+  close,
+}: {
+  session: Session;
+  exit: () => void;
+  close: () => void;
+}) {
+  const [username, rename] = useState(session.username),
+    [current, verify] = useState(""),
+    [password, change] = useState("");
+  const [busy, wait] = useState(false),
+    [error, show] = useState("");
+  async function save() {
+    wait(true);
+    try {
+      await api("team", session.token, {
+        action: "self",
+        username,
+        current,
+        password: password || undefined,
+      });
+      exit();
+    } catch {
+      show("Check your username, current password and connection.");
+      wait(false);
+    }
+  }
+  return (
+    <Modal visible onRequestClose={() => !busy && close()}>
+      <SafeAreaView style={s.page}>
+        <ScrollView
+          contentContainerStyle={{ gap: 12, paddingVertical: 20 }}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Text style={s.heading}>My account</Text>
+          <Text style={s.muted}>Username</Text>
+          <TextInput
+            style={s.input}
+            value={username}
+            onChangeText={rename}
+            autoCapitalize="none"
+          />
+          <Text style={s.muted}>Current password</Text>
+          <TextInput
+            style={s.input}
+            secureTextEntry
+            value={current}
+            onChangeText={verify}
+          />
+          <Text style={s.muted}>New password (optional, 8+ characters)</Text>
+          <TextInput
+            style={s.input}
+            secureTextEntry
+            value={password}
+            onChangeText={change}
+          />
+          {!!error && <Text style={s.error}>{error}</Text>}
+          <Action
+            title="Save and sign out"
+            disabled={
+              busy ||
+              !username.trim() ||
+              !current ||
+              (!!password && password.trim().length < 8)
+            }
+            onPress={save}
+          />
+          <Action title="Cancel" secondary disabled={busy} onPress={close} />
         </ScrollView>
       </SafeAreaView>
     </Modal>

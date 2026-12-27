@@ -1,6 +1,18 @@
-import Manage from "./Manage";
+import BranchTools from "./BranchTools";
+import { TableActions } from "./TableActions";
+import { Manage } from "./Manage";
+import { Team } from "./Team";
 import { useState, useEffect } from "react";
-import { Text, Pressable, FlatList, View, BackHandler } from "react-native";
+import {
+  Text,
+  Pressable,
+  FlatList,
+  TextInput,
+  ScrollView,
+  View,
+  BackHandler,
+  useWindowDimensions,
+} from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import store from "expo-sqlite/kv-store";
 import { randomUUID } from "expo-crypto";
@@ -9,22 +21,27 @@ import { scope, type Basket } from "../../utils/service";
 import { api } from "../../api/core/client";
 import { s } from "../../theme/styles";
 import { Action } from "../ui/Action";
+import { WorkspaceHeader } from "../ui/WorkspaceHeader";
 import { Checkout } from "./Checkout";
 import { Composer } from "./Composer";
 export default function Service({
-  refresh,
   session,
   exit,
+  refresh,
 }: {
   session: Session;
+  exit: () => void;
   refresh: () => Promise<void>;
-  exit: (change?: boolean) => void;
 }) {
   const client = useQueryClient();
   const key = scope(session, "draft");
-  const [basket, setBasket] = useState<Basket | null>(() =>
-    JSON.parse(store.getItemSync(key) || "null"),
-  );
+  const [basket, setBasket] = useState<Basket | null>(null);
+  const [drafts, setDrafts] = useState<Basket[]>(() => {
+    const old = JSON.parse(store.getItemSync(key) || "[]");
+    return (Array.isArray(old) ? old : [old]).filter((b) => b?.items.length);
+  });
+  const [filter, search] = useState("");
+  const [area, chooseArea] = useState("");
   const tabs =
     session.role === "cashier"
       ? ["Checkout", "Receipts", "Orders"]
@@ -35,22 +52,27 @@ export default function Service({
             "Orders",
             "Checkout",
             "Receipts",
-            ...(["admin", "manager"].includes(session.role) ? ["Manage"] : []),
+            ...(session.owner ? ["Team", "Manage"] : ["Manage"]),
           ];
+  const { width, fontScale } = useWindowDimensions();
+  const wrapTabs = width < tabs.length * 86 * fontScale + 32;
   const [tab, go] = useState(tabs[0]);
   const [busy, wait] = useState(false),
     [message, show] = useState("");
-  const [editing, edit] = useState(!!basket);
+  const [selected, choose] = useState("");
+
+  const editing = !!basket;
   function save(b: Basket | null) {
-    if (b) store.setItemSync(key, JSON.stringify(b));
-    else store.removeItemSync(key);
+    const id = b?.requestId ?? basket?.requestId;
+    const next = drafts.filter((item) => item.requestId !== id);
+    if (b?.items.length) next.unshift(b);
+    store.setItemSync(key, JSON.stringify(next));
+    setDrafts(next);
     setBasket(b);
   }
   function start(destination: string, table?: Table) {
-    if (basket) {
-      edit(true);
-      return;
-    }
+    const existing = table && drafts.find((item) => item.table === table.id);
+    if (existing) return setBasket(existing);
     save({
       requestId: randomUUID(),
       destination,
@@ -64,7 +86,6 @@ export default function Service({
       items: [],
       names: [],
     });
-    edit(true);
   }
   const tables = useQuery({
     queryKey: ["tables"],
@@ -72,6 +93,8 @@ export default function Service({
     enabled: tab === "Tables" && !editing,
     refetchInterval: 30000,
   });
+  const table = tables.data?.find((t) => t.id === selected);
+  const areas = Array.from(new Set(tables.data?.map((t) => t.floor)));
   const orders = useQuery({
     queryKey: ["orders"],
     queryFn: () => api<Round[]>("orders", session.token),
@@ -79,9 +102,14 @@ export default function Service({
     refetchInterval: 15000,
   });
   useEffect(() => {
+    if (editing) return;
     const listener = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (editing) {
-        edit(false);
+      if (tab === "Tables" && filter) {
+        search("");
+        return true;
+      }
+      if (tab === "Tables" && area) {
+        chooseArea("");
         return true;
       }
       if (tab !== tabs[0]) {
@@ -91,12 +119,28 @@ export default function Service({
       return false;
     });
     return () => listener.remove();
-  }, [tab, editing]);
-  async function act(path: string, body: object) {
+  }, [tab, editing, filter, area]);
+  async function act(path: string, body: object, target?: Table) {
     wait(true);
     show("");
     try {
       await api(path, session.token, body);
+      if (target && table) {
+        const next = drafts.map((d) =>
+          d.table === table.id
+            ? {
+                ...d,
+                table: target.id,
+                session: table.session,
+                destination: target.label + " · " + target.floor,
+              }
+            : d,
+        );
+        store.setItemSync(key, JSON.stringify(next));
+        setDrafts(next);
+      }
+      choose("");
+      await client.invalidateQueries({ queryKey: ["tables"] });
       await client.invalidateQueries({ queryKey: ["orders"] });
     } catch {
       show("Couldn’t update. Refresh before retrying.");
@@ -110,10 +154,9 @@ export default function Service({
         session={session}
         draft={basket}
         save={save}
-        back={() => edit(false)}
+        back={() => setBasket(null)}
         done={() => {
           save(null);
-          edit(false);
           go("Orders");
           void client.invalidateQueries({ queryKey: ["orders"] });
         }}
@@ -121,45 +164,121 @@ export default function Service({
     );
   return (
     <>
-      <View style={s.row}>
-        <Text numberOfLines={1} style={[s.muted, { flex: 1 }]}>
-          {session.branch} · {session.restaurant}
-        </Text>
-        <Text style={s.link} onPress={() => exit(true)}>
-          Switch restaurant
-        </Text>
-      </View>
-      <View style={[s.row, { marginBottom: 12 }]}>
-        <Text style={s.heading}>{tab}</Text>
-        <Text style={s.link} onPress={() => exit()}>
-          Sign out
-        </Text>
-      </View>
-      {basket && (
-        <Text style={s.link} onPress={() => edit(true)}>
-          Resume {basket.destination} · {basket.items.length} draft lines
-        </Text>
+      {table && (
+        <TableActions
+          t={table}
+          tables={tables.data ?? []}
+          drafts={drafts}
+          busy={busy}
+          error={message}
+          close={() => {
+            if (!busy) choose("");
+          }}
+          submit={(body, target) =>
+            act("tables", { ...body, table: table.id }, target)
+          }
+        />
       )}
-      {message && (
+      <WorkspaceHeader session={session} exit={exit} />
+      <Text
+        accessibilityRole="header"
+        style={[s.heading, { marginBottom: 12 }]}
+      >
+        {tab}
+      </Text>
+      {tab === "Tables" && drafts.length > 0 && (
+        <View>
+          <ScrollView
+            horizontal
+            style={{ flexGrow: 0 }}
+            contentContainerStyle={{ gap: 8, paddingBottom: 10 }}
+          >
+            {drafts.map((item) => (
+              <Pressable
+                key={item.requestId}
+                style={[s.card, { maxWidth: 230, marginBottom: 0 }]}
+                onPress={() => setBasket(item)}
+              >
+                <Text style={s.title}>{item.destination}</Text>
+                <Text numberOfLines={1} style={s.muted}>
+                  {item.sent ? "Check submission" : "Resume"} ·{" "}
+                  {item.names.join(", ")}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      )}
+      {!!message && (
         <Text style={s.error} onPress={() => show("")}>
           {message}
         </Text>
       )}
-      {tab === "Manage" && ["manager", "admin"].includes(session.role) ? (
+      {tab === "Manage" && !session.owner ? (
+        <BranchTools session={session} refresh={refresh} />
+      ) : tab === "Manage" && session.owner ? (
         <Manage session={session} refresh={refresh} />
+      ) : tab === "Team" && session.owner ? (
+        <Team session={session} exit={exit} />
       ) : tab === "Tables" ? (
         <>
-          {!basket && (
-            <View style={[s.row, { marginBottom: 12 }]}>
-              {["Takeaway", "Delivery"].map((name) => (
-                <View key={name} style={{ flex: 1 }}>
-                  <Action title={name} onPress={() => start(name)} />
-                </View>
-              ))}
-            </View>
-          )}
+          <View style={[s.row, { marginBottom: 12 }]}>
+            {["Takeaway", "Delivery"].map((name) => (
+              <View key={name} style={{ flex: 1 }}>
+                <Action secondary title={name} onPress={() => start(name)} />
+              </View>
+            ))}
+          </View>
           <FlatList
-            data={tables.data}
+            ListHeaderComponent={
+              <>
+                <TextInput
+                  style={[s.input, { marginBottom: 12 }]}
+                  placeholder="Find a table, floor or room"
+                  value={filter}
+                  onChangeText={search}
+                />
+                {(areas.length > 1 || !!area) && (
+                  <ScrollView
+                    horizontal
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{ gap: 6, paddingBottom: 12 }}
+                  >
+                    {["", ...areas].map((a) => (
+                      <Pressable
+                        key={a}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: a === area }}
+                        onPress={() => chooseArea(a)}
+                        style={[
+                          s.navButton,
+                          { paddingHorizontal: 12 },
+                          area === a && {
+                            backgroundColor: session.color + "18",
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            s.navLabel,
+                            area === a && { color: session.color },
+                          ]}
+                        >
+                          {a || "All areas"}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                )}
+              </>
+            }
+            data={tables.data?.filter(
+              (t) =>
+                (!area || area === t.floor) &&
+                (t.label + " " + t.floor)
+                  .toLowerCase()
+                  .includes(filter.trim().toLowerCase()),
+            )}
             numColumns={2}
             columnWrapperStyle={{ gap: 10 }}
             keyExtractor={(i) => i.id}
@@ -171,25 +290,73 @@ export default function Service({
                   ? "Tables unavailable. Pull to refresh."
                   : tables.isPending
                     ? "Loading tables…"
-                    : "No tables configured."}
+                    : filter
+                      ? "No matching tables."
+                      : "No tables configured."}
               </Text>
             }
             renderItem={({ item: t }) => (
-              <Pressable
-                disabled={
-                  !!basket ||
-                  t.checkout ||
-                  !["free", "occupied"].includes(t.status)
-                }
-                onPress={() => start(t.label, t)}
-                style={[s.card, { flex: 1 }]}
+              <View
+                style={[
+                  s.card,
+                  { flex: 1, padding: 10 },
+                  t.session && {
+                    backgroundColor: t.checkout ? "#edf2fd" : "#fff7e9",
+                  },
+                ]}
               >
-                <Text style={s.muted}>
-                  {t.floor} · {t.capacity} seats
-                </Text>
-                <Text style={s.title}>{t.label}</Text>
-                <Text style={s.text}>{t.checkout ? "Checkout" : t.status}</Text>
-              </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={
+                    busy ||
+                    t.checkout ||
+                    (!t.session && t.bookings.some((b) => b.active)) ||
+                    !["free", "occupied"].includes(t.status)
+                  }
+                  onPress={() => start(t.label + " · " + t.floor, t)}
+                >
+                  <Text style={s.title}>{t.label}</Text>
+                  <Text style={s.muted}>
+                    {t.floor} · {t.capacity} seats
+                  </Text>
+                  <Text style={s.link}>
+                    {t.checkout
+                      ? "At checkout"
+                      : drafts.some((d) => d.table === t.id)
+                        ? "Resume draft"
+                        : t.session
+                          ? "Add round"
+                          : t.bookings.some((b) => b.active)
+                            ? "Reserved"
+                            : "Start order"}
+                  </Text>
+                </Pressable>
+                {t.billable && !drafts.some((d) => d.table === t.id) && (
+                  <Action
+                    title="Request checkout"
+                    disabled={busy}
+                    onPress={() => act("checkout", { order: t.billable })}
+                  />
+                )}
+                {t.bookings.length > 0 && (
+                  <Text style={s.muted}>
+                    {t.bookings[0].customer} ·{" "}
+                    {new Date(t.bookings[0].starts).toLocaleString()}
+                  </Text>
+                )}
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => {
+                    show("");
+                    choose(t.id);
+                  }}
+                >
+                  <Text style={[s.link, { color: "#384e70" }]}>
+                    {t.session ? "Table options" : "Reserve or seat"}
+                  </Text>
+                </Pressable>
+              </View>
             )}
           />
         </>
@@ -213,10 +380,12 @@ export default function Service({
               <Text style={s.title}>
                 {o.destination} · #{o.id}
               </Text>
+              {o.priority && <Text style={s.error}>● Priority</Text>}
+              {!!o.notes && <Text style={s.text}>{o.notes}</Text>}
               {o.items.map((line) => (
                 <View key={line.id}>
                   <Text style={s.text}>
-                    {line.quantity} × {line.name}
+                    {line.quantity} × {line.name} {line.notes}
                   </Text>
                   {line.status === "ready" ? (
                     <Action
@@ -245,16 +414,29 @@ export default function Service({
       ) : (
         <Checkout key={tab} session={session} history={tab === "Receipts"} />
       )}
-      <View style={s.row}>
-        {tabs.map((t) => (
-          <Text
-            key={t}
-            onPress={() => go(t)}
-            style={[s.link, { fontSize: 14, opacity: t === tab ? 1 : 0.65 }]}
-          >
-            {t}
-          </Text>
-        ))}
+      <View style={s.nav}>
+        <View style={s.navItems}>
+          {tabs.map((t) => (
+            <Pressable
+              key={t}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: t === tab }}
+              onPress={() => go(t)}
+              style={({ pressed }) => [
+                s.navButton,
+                { flexBasis: 0 },
+                wrapTabs && { flexBasis: tabs.length === 6 ? "30%" : "45%" },
+                (pressed || t === tab) && {
+                  backgroundColor: session.color + "18",
+                },
+              ]}
+            >
+              <Text style={[s.navLabel, t === tab && { color: session.color }]}>
+                {t}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
       </View>
     </>
   );

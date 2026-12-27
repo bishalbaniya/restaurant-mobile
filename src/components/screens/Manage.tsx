@@ -1,288 +1,343 @@
-import Catalog from "./Catalog";
-import Layout from "./Layout";
-import { useState, useEffect } from "react";
+import BranchTools from "./BranchTools";
+import { useEffect, useState } from "react";
 import {
+  Alert,
+  BackHandler,
+  ScrollView,
   Text,
   TextInput,
-  ScrollView,
   View,
-  Switch,
-  BackHandler,
+  Pressable,
 } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type Session } from "../../api/core/client";
-import type { Settings, TeamData } from "../../types/api";
-import { Team } from "./Team";
-import { Action } from "../ui/Action";
+import {
+  organize,
+  detail,
+  type Tab,
+  initial,
+  formFields,
+  editValue,
+  command,
+  type Entry,
+  type Inventory,
+  type Section,
+} from "../../utils/dining";
 import { s } from "../../theme/styles";
-type Props = { session: Session; refresh: () => Promise<void> };
-const labels = {
-  name: "Restaurant name",
-  legalName: "Legal name",
-  pan: "PAN",
-  vat: "VAT (optional)",
-  phone: "Phone",
-  email: "Email",
-  address: "Address",
-  tax: "Branch tax (%)",
-};
-const days = [
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-  "Sunday",
-];
-export default function Manage({ session, refresh }: Props) {
-  const [page, go] = useState(""),
-    [message, show] = useState(""),
-    [busy, wait] = useState(false);
+import { Action } from "../ui/Action";
+export function Manage({
+  session,
+  refresh,
+}: {
+  session: Session;
+  refresh: () => Promise<void>;
+}) {
+  const [tab, switchTab] = useState<Tab>("Menu");
+  const [search, find] = useState("");
+  const [branchId, selectBranch] = useState(session.branchId);
+  const [kind, choose] = useState<Section>("menu");
+  const [row, edit] = useState<Entry>();
+  const [error, show] = useState("");
+  const [busy, wait] = useState(false);
   const client = useQueryClient();
   const q = useQuery({
-    enabled: session.owner,
-    queryKey: ["team", session.restaurantId, "", 0],
-    queryFn: () => api<TeamData>("team", session.token),
+    queryKey: ["dining", session.restaurantId],
+    queryFn: () => api<Inventory>("dining", session.token),
   });
-  const settings = useQuery({
-    queryKey: ["settings", session.restaurantId, session.branchId],
-    queryFn: () => api<Settings>("settings", session.token),
-    enabled: page === "settings",
-  });
+  const [tools, setTools] = useState(false);
+  const data = q.data;
   useEffect(() => {
-    if (!page) return;
-    const listener = BackHandler.addEventListener("hardwareBackPress", () => {
-      go("");
+    if (!row) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!busy) edit(undefined);
       return true;
     });
-    return () => listener.remove();
-  }, [page]);
-  async function submit(path: string, body: object) {
-    if (busy) return;
+    return () => sub.remove();
+  }, [row, busy]);
+  async function save(body: object) {
     wait(true);
     show("");
     try {
-      await api(path, session.token, body);
-      await client.invalidateQueries({ queryKey: ["settings"] });
-      await refresh();
-      go("");
-      show(path === "settings" ? "Settings saved" : "Branch selected");
+      await api("dining", session.token, body);
+      await client.invalidateQueries();
+      edit(undefined);
+      if (kind === "profile") await refresh();
     } catch (e) {
       show(
         e instanceof Error && e.message === "409"
-          ? "Settings changed. Go back and reopen."
-          : "Check your entries and connection before retrying.",
+          ? "Name in use or record still in use. Check its contents and active orders."
+          : "Could not save. Check the fields and connection.",
       );
     } finally {
       wait(false);
     }
   }
-  return (
-    <>
-      {!!message && (
-        <Text style={s.text} accessibilityLiveRegion="polite">
-          {message}
+  if (tools)
+    return (
+      <>
+        <Text
+          style={s.link}
+          onPress={() => {
+            setTools(false);
+            void q.refetch();
+          }}
+        >
+          Back to Manage
         </Text>
-      )}
-      {!!page && (
-        <Text style={s.link} onPress={() => go("")}>
-          Back to management
-        </Text>
-      )}
-      {page === "catalog" ? (
-        <Catalog session={session} />
-      ) : page === "layout" ? (
-        <Layout session={session} />
-      ) : page === "team" ? (
-        <Team session={session} />
-      ) : page === "settings" ? (
-        settings.data ? (
-          <Fields
-            initial={settings.data}
-            busy={busy}
-            save={(b) => submit("settings", b)}
-          />
-        ) : (
-          <Text style={s.link} onPress={() => settings.refetch()}>
-            {settings.isError ? "Retry loading settings" : "Loading…"}
-          </Text>
-        )
-      ) : (
-        <ScrollView contentContainerStyle={{ gap: 8 }}>
-          <Text
-            accessibilityRole="button"
-            style={[s.link, { textAlign: "center" }]}
-            onPress={() => go("catalog")}
-          >
-            Menu and availability
-          </Text>
-          <Text
-            accessibilityRole="button"
-            style={[s.link, { textAlign: "center" }]}
-            onPress={() => go("layout")}
-          >
-            Floors and tables
-          </Text>
-          {session.owner && (
-            <>
-              <View style={[s.card, { gap: 4, marginBottom: 0 }]}>
-                <Text style={s.title}>Working branch</Text>
-                {q.isError && (
-                  <Text style={s.link} onPress={() => q.refetch()}>
-                    Retry
-                  </Text>
-                )}
-                {q.data?.branches.map((b) => (
-                  <Text
-                    style={[
-                      s.link,
-                      {
-                        textAlign: "center",
-                        paddingVertical: 12,
-                        borderRadius: 10,
-                        backgroundColor:
-                          session.branchId === b.id ? "#e1eee8" : "white",
-                      },
-                    ]}
-                    key={b.id}
-                    disabled={busy || session.branchId === b.id}
-                    onPress={() => submit("account/branch", { branch: b.id })}
-                  >
-                    {b.name}
-                    {session.branchId === b.id ? " · Current" : ""}
-                  </Text>
-                ))}
-              </View>
-              <Action
-                title="Restaurant settings"
-                onPress={() => {
-                  show("");
-                  go("settings");
-                }}
-              />
-              <Text
-                accessibilityRole="button"
-                style={[s.link, { textAlign: "center" }]}
-                onPress={() => {
-                  show("");
-                  go("team");
-                }}
-              >
-                Employees and branches
-              </Text>
-            </>
-          )}
-        </ScrollView>
-      )}
-    </>
+        <BranchTools session={session} refresh={refresh} />
+      </>
+    );
+  if (!data)
+    return (
+      <Text style={s.link} onPress={() => q.refetch()}>
+        {q.isError ? "Tap to retry" : "Loading…"}
+      </Text>
+    );
+  const branch = data.branch.find((b) => b.id === branchId) ?? data.branch[0];
+  const { blocks, rootKind, groupKind, itemKind } = organize(
+    data,
+    tab,
+    branch?.id ?? "",
+    search,
   );
-}
-function Fields({
-  initial,
-  save,
-  busy,
-}: {
-  initial: Settings;
-  save: (b: Settings) => void;
-  busy: boolean;
-}) {
-  const [data, set] = useState(initial);
+  function open(section: Section, entry: Entry) {
+    choose(section);
+    edit(entry);
+    show("");
+  }
   return (
     <ScrollView
+      key={row ? "editor" : "list"}
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ gap: 14, paddingBottom: 24 }}
+      contentContainerStyle={{ gap: 12, paddingBottom: 24 }}
     >
-      <Text style={s.title}>Restaurant settings</Text>
-      {(Object.keys(labels) as (keyof typeof labels)[]).map((k) => (
-        <View key={k}>
-          <Text style={s.muted}>{labels[k]}</Text>
-          <TextInput
-            accessibilityLabel={labels[k]}
-            style={s.input}
-            value={data[k] ?? ""}
-            autoCapitalize={k === "email" ? "none" : "words"}
-            keyboardType={
-              k === "tax"
-                ? "decimal-pad"
-                : k === "email"
-                  ? "email-address"
-                  : "default"
-            }
-            onChangeText={(v) => set({ ...data, [k]: v })}
-          />
-        </View>
-      ))}
-      <Text style={s.title}>Opening hours</Text>
-      {!data.hours.length ? (
-        <Action
-          title="Set weekly hours"
-          onPress={() =>
-            set({
-              ...data,
-              hours: days.map((_, day) => ({
-                day,
-                open: "09:00",
-                close: "18:00",
-                closed: true,
-              })),
-            })
-          }
-        />
-      ) : (
-        days.map((label, day) => {
-          const h = data.hours.find((v) => v.day === day);
-          function change(p: Partial<Settings["hours"][number]>) {
-            set({
-              ...data,
-              hours: [
-                ...data.hours.filter((v) => v.day !== day),
-                {
-                  day,
-                  open: "09:00",
-                  close: "18:00",
-                  closed: false,
-                  ...h,
-                  ...p,
-                },
-              ],
-            });
-          }
-          return (
-            <View key={day} style={s.card}>
-              <View style={s.row}>
-                <Text style={s.text}>{label}</Text>
-                <Switch
-                  accessibilityLabel={label + " open"}
-                  value={!!h && !h.closed}
-                  onValueChange={(v) => change({ closed: !v })}
+      {row ? (
+        <>
+          <Text style={s.title}>
+            {kind === "profile"
+              ? "Restaurant details"
+              : (row.id ? "Edit " : "Add ") + kind}
+          </Text>
+          {formFields(data, kind, row).map(({ key, label, options }) => (
+            <View key={key} style={{ gap: 6 }}>
+              <Text style={[s.muted, { textTransform: "capitalize" }]}>
+                {label}
+              </Text>
+              {options ? (
+                <View
+                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}
+                >
+                  {!options.length && (
+                    <Text style={s.error}>Create a {label} first.</Text>
+                  )}
+                  {options.map(([value, text]) => (
+                    <Pressable
+                      key={value}
+                      style={[
+                        s.navButton,
+                        String(row[key] ?? "") === value && s.selected,
+                      ]}
+                      onPress={() => edit(editValue(row, key, value))}
+                    >
+                      <Text style={s.navLabel}>{text}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : (
+                <TextInput
+                  style={s.input}
+                  autoCapitalize="none"
+                  value={String(row[key] ?? "")}
+                  onChangeText={(v) => edit(editValue(row, key, v))}
                 />
-              </View>
-              {h && !h.closed && (
-                <View style={s.row}>
-                  {(["open", "close"] as const).map((k) => (
-                    <View key={k} style={{ flex: 1 }}>
-                      <Text style={s.muted}>{k} · HH:MM</Text>
-                      <TextInput
-                        accessibilityLabel={label + " " + k}
-                        style={s.input}
-                        maxLength={5}
-                        value={h[k]}
-                        onChangeText={(v) => change({ [k]: v })}
-                      />
-                    </View>
+              )}
+            </View>
+          ))}
+          {!!error && <Text style={s.error}>{error}</Text>}
+          <Action
+            title="Save changes"
+            disabled={busy}
+            onPress={() => save(command(kind, row))}
+          />
+          <Action
+            title="Cancel"
+            secondary
+            disabled={busy}
+            onPress={() => edit(undefined)}
+          />
+          {row.id && kind !== "profile" && (
+            <Text
+              style={s.error}
+              onPress={() =>
+                !busy &&
+                Alert.alert(
+                  "Remove " + row.name + "?",
+                  undefined,
+                  [
+                    { text: "Cancel" },
+                    {
+                      text: "Remove",
+                      style: "destructive",
+                      onPress: () =>
+                        save({ kind: "remove", target: kind, id: row.id }),
+                    },
+                  ],
+                  { cancelable: true },
+                )
+              }
+            >
+              Remove {kind}
+            </Text>
+          )}
+        </>
+      ) : (
+        <>
+          <View style={s.row}>
+            {(["Menu", "Restaurant"] as const).map((t) => (
+              <Pressable
+                key={t}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: tab === t }}
+                style={[
+                  s.navButton,
+                  tab === t && { backgroundColor: session.color },
+                ]}
+                onPress={() => {
+                  switchTab(t);
+                  find("");
+                }}
+              >
+                <Text style={[s.navLabel, tab === t && { color: "white" }]}>
+                  {t}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          {tab === "Restaurant" && (
+            <>
+              <Pressable
+                style={s.card}
+                onPress={() => open("profile", data.profile[0])}
+              >
+                <Text style={s.title}>{data.profile[0].name}</Text>
+                <Text style={s.muted}>Edit details, logo, PAN and QR</Text>
+              </Pressable>
+              {data.branch.length > 1 && (
+                <View
+                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}
+                >
+                  {data.branch.map((b) => (
+                    <Pressable
+                      key={b.id}
+                      style={[s.navButton, branch?.id === b.id && s.selected]}
+                      onPress={() => {
+                        selectBranch(b.id!);
+                        find("");
+                      }}
+                    >
+                      <Text style={s.navLabel}>{b.name}</Text>
+                    </Pressable>
                   ))}
                 </View>
               )}
+            </>
+          )}
+          <TextInput
+            style={s.input}
+            placeholder={
+              tab === "Menu"
+                ? "Find a dish or category"
+                : "Find a floor, room or table"
+            }
+            value={search}
+            onChangeText={find}
+          />
+          {blocks.map(({ root, groups }) => (
+            <View style={s.card} key={rootKind + root.id}>
+              <View style={s.row}>
+                <Text style={[s.title, { flex: 1 }]}>{root.name}</Text>
+                <Text
+                  style={[s.link, { color: session.color }]}
+                  onPress={() => open(rootKind, root)}
+                >
+                  Edit
+                </Text>
+              </View>
+              {groups.map(({ entry, name, items, create }) => (
+                <View
+                  key={entry?.id ?? "open"}
+                  style={{
+                    gap: 6,
+                    borderTopWidth: 1,
+                    borderColor: "#dce4df",
+                    paddingTop: 8,
+                  }}
+                >
+                  <View style={s.row}>
+                    <Text style={[s.text, { flex: 1 }]}>{name}</Text>
+                    {entry && (
+                      <Text
+                        style={[s.link, { color: session.color }]}
+                        onPress={() => open(groupKind, entry)}
+                      >
+                        Edit
+                      </Text>
+                    )}
+                  </View>
+                  {items.map((item) => (
+                    <Pressable
+                      key={item.id}
+                      style={[s.row, { minHeight: 44 }]}
+                      onPress={() => open(itemKind, item)}
+                    >
+                      <Text style={[s.text, { flex: 1 }]}>{item.name}</Text>
+                      <Text style={s.muted}>{detail(item)}</Text>
+                    </Pressable>
+                  ))}
+                  <Action
+                    title={"Add " + itemKind}
+                    onPress={() => open(itemKind, create)}
+                  />
+                </View>
+              ))}
+              <Action
+                secondary
+                title={"Add " + groupKind}
+                onPress={() => open(groupKind, initial(groupKind, root.id))}
+              />
             </View>
-          );
-        })
+          ))}
+          {!blocks.length && (
+            <Text style={s.muted}>
+              {search
+                ? "No matches"
+                : tab === "Menu"
+                  ? "Add your first menu to get started."
+                  : "Add a floor to start arranging tables."}
+            </Text>
+          )}
+          <Action
+            secondary
+            title={"Add " + rootKind}
+            onPress={() =>
+              open(
+                rootKind,
+                initial(
+                  rootKind,
+                  tab === "Restaurant" ? branch?.id : undefined,
+                ),
+              )
+            }
+          />
+          {tab === "Restaurant" && (
+            <Action
+              secondary
+              title="Branch tools"
+              onPress={() => setTools(true)}
+            />
+          )}
+        </>
       )}
-      <Action
-        title="Save settings"
-        disabled={busy}
-        onPress={() => save(data)}
-      />
     </ScrollView>
   );
 }

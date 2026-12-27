@@ -39,7 +39,7 @@ export function affected(topic: string) {
     case "kitchen":
       return ["kitchen", "orders"];
     case "service":
-      return ["orders"];
+      return ["orders", "tables"];
     case "payments":
       return ["bills", "receipts", "tables", "orders", "layout"];
     case "checkout":

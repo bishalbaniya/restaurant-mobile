@@ -1,6 +1,7 @@
+import { Accent } from "../theme/styles";
 import { Notices } from "../components/ui/Notices";
 import Setup from "../components/screens/Setup";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { ScrollView, Text, TextInput, View, Pressable } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as storage from "expo-secure-store";
@@ -17,8 +18,19 @@ export default function Home() {
     JSON.parse(storage.getItem("session") || "null"),
   );
   const [restaurant, remember] = useState(
-    () => storage.getItem("restaurant") || "",
+    () =>
+      storage.getItem("restaurantName") ||
+      process.env.EXPO_PUBLIC_RESTAURANT_NAME ||
+      "",
   );
+  useEffect(() => {
+    if (session) {
+      storage.setItem("restaurantName", session.restaurant);
+      remember(session.restaurant);
+    }
+  }, [session?.restaurant]);
+  const accent =
+    session?.color && session.color !== "#17634e" ? session.color : "#ab4526";
   const [username, user] = useState("");
   const [password, pass] = useState("");
   const [error, show] = useState("");
@@ -42,7 +54,7 @@ export default function Home() {
         username,
         password,
       });
-      storage.setItem("restaurant", restaurant);
+
       storage.setItem("session", JSON.stringify(result));
       pass("");
       user("");
@@ -57,94 +69,114 @@ export default function Home() {
       wait(false);
     }
   }
-  async function exit(change = false) {
+  async function exit() {
     if (session)
       void api("session", session.token, undefined, "DELETE").catch(() => {});
     await storage.deleteItemAsync("session");
-    if (change) {
-      await storage.deleteItemAsync("restaurant");
-      remember("");
-    }
     client.clear();
     set(null);
   }
   return (
-    <SafeAreaView style={s.page}>
-      {session &&
-        session.role !== "admin" &&
-        !session.temporary &&
-        session.setup &&
-        session.status === "ACTIVE" && <Notices session={session} />}
-      {session ? (
-        session.temporary ? (
-          <Password session={session} exit={() => exit()} />
-        ) : !session.setup && session.role === "admin" ? (
-          <Setup session={session} refresh={refresh} exit={() => exit()} />
-        ) : session.status !== "ACTIVE" || !session.setup ? (
-          <View>
-            <Text style={s.heading}>Waiting for activation</Text>
-            <Text style={s.link} onPress={refresh}>
-              Check status
-            </Text>
-            <Text style={s.link} onPress={() => exit()}>
-              Sign out
-            </Text>
-          </View>
-        ) : session.role === "kitchen" ? (
-          <Kitchen session={session} exit={exit} />
+    <Accent.Provider value={accent}>
+      <SafeAreaView style={s.page}>
+        {session &&
+          session.role !== "admin" &&
+          !session.temporary &&
+          session.setup &&
+          session.status === "ACTIVE" && (
+            <Notices
+              key={session.employee + "-" + session.branchId}
+              session={session}
+            />
+          )}
+        {session ? (
+          session.temporary ? (
+            <Password session={session} exit={() => exit()} />
+          ) : !session.setup && session.role === "admin" ? (
+            <Setup session={session} refresh={refresh} exit={() => exit()} />
+          ) : session.status !== "ACTIVE" || !session.setup ? (
+            <View>
+              <Text style={s.heading}>Waiting for activation</Text>
+              <Text style={s.link} onPress={refresh}>
+                Check status
+              </Text>
+              <Text style={s.link} onPress={() => exit()}>
+                Sign out
+              </Text>
+            </View>
+          ) : session.role === "kitchen" ? (
+            <Kitchen session={{ ...session, color: accent }} exit={exit} />
+          ) : (
+            <Service
+              key={
+                session.employee + "-" + session.branchId + "-" + session.role
+              }
+              session={session}
+              refresh={refresh}
+              exit={exit}
+            />
+          )
         ) : (
-          <Service
-            refresh={refresh}
-            key={session.employee + "-" + session.branchId + "-" + session.role}
-            session={session}
-            exit={exit}
-          />
-        )
-      ) : (
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ flexGrow: 1, justifyContent: "center" }}
-        >
-          <View
-            style={{
-              width: "100%",
-              maxWidth: 420,
-              alignSelf: "center",
-              gap: 12,
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              flexGrow: 1,
+              justifyContent: "center",
+              paddingVertical: 20,
             }}
           >
-            <Text style={s.link}>BARESTO</Text>
-            <Text style={s.heading}>Start your shift</Text>
-            {[
-              ["Restaurant identifier", restaurant, remember],
-              ["Username", username, user],
-              ["Password", password, pass],
-            ].map(([label, value, update]) => (
-              <View key={String(label)} style={{ gap: 6 }}>
-                <Text style={s.muted}>{String(label)}</Text>
-                <TextInput
-                  accessibilityLabel={String(label)}
-                  style={s.input}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  secureTextEntry={label === "Password"}
-                  value={String(value)}
-                  onChangeText={update as (v: string) => void}
-                />
-              </View>
-            ))}
-            {error && <Text style={s.error}>{error}</Text>}
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy}
-              onPress={login}
-              style={s.button}
-            >
-              <Text style={s.label}>{busy ? "Signing in…" : "Sign in"}</Text>
-            </Pressable>
-          </View>
-        </ScrollView>
-      )}
-    </SafeAreaView>
+            <View style={s.auth}>
+              <Text accessibilityRole="header" style={s.heading}>
+                Sign in
+              </Text>
+              {[
+                ["Restaurant name", restaurant, remember],
+                ["Username", username, user],
+                ["Password", password, pass],
+              ].map(([label, value, update]) => (
+                <View key={String(label)} style={{ gap: 6 }}>
+                  <Text style={s.muted}>{String(label)}</Text>
+                  <TextInput
+                    accessibilityLabel={String(label)}
+                    style={s.input}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete={
+                      label === "Username"
+                        ? "username"
+                        : label === "Password"
+                          ? "current-password"
+                          : "off"
+                    }
+                    secureTextEntry={label === "Password"}
+                    value={String(value)}
+                    onChangeText={update as (v: string) => void}
+                  />
+                </View>
+              ))}
+              {!!error && (
+                <Text accessibilityRole="alert" style={s.error}>
+                  {error}
+                </Text>
+              )}
+              <Pressable
+                accessibilityRole="button"
+                disabled={
+                  busy || !restaurant.trim() || !username.trim() || !password
+                }
+                onPress={login}
+                style={({ pressed }) => [
+                  s.button,
+                  { backgroundColor: accent },
+                  { opacity: busy || pressed ? 0.65 : 1 },
+                ]}
+              >
+                <Text style={s.label}>{busy ? "Signing in…" : "Sign in"}</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        )}
+      </SafeAreaView>
+    </Accent.Provider>
   );
 }
