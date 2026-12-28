@@ -1,6 +1,20 @@
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../../api/core/client";
+import type { Round } from "../../types/api";
+import { tableState } from "../../utils/serviceGroups";
 import { useState } from "react";
-import { Modal, ScrollView, Text, TextInput, Alert, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import DateTimePicker from "@react-native-community/datetimepicker";
+import {
+  Pressable,
+  Keyboard,
+  Modal,
+  ScrollView,
+  Text,
+  TextInput,
+  Alert,
+  View,
+} from "react-native";
+import { KeyboardPage } from "../ui/KeyboardPage";
 import { Action } from "../ui/Action";
 import { s } from "../../theme/styles";
 import type { Table } from "../../types/api";
@@ -8,6 +22,9 @@ import type { Basket } from "../../utils/service";
 
 export function TableActions({
   t,
+  token,
+  add,
+  checkout,
   tables,
   drafts,
   close,
@@ -16,6 +33,9 @@ export function TableActions({
   error,
 }: {
   t: Table;
+  token: string;
+  add: () => void;
+  checkout: () => void;
   tables: Table[];
   drafts: Basket[];
   close: () => void;
@@ -23,13 +43,23 @@ export function TableActions({
   busy: boolean;
   error: string;
 }) {
-  const now = new Date();
-  const local = new Date(
-    now.getTime() - now.getTimezoneOffset() * 60000,
-  ).toISOString();
+  const [past, setPast] = useState(false),
+    [booking, reserve] = useState(false);
+  const history = useQuery({
+    queryKey: ["orders", "table", t.id],
+    queryFn: () => api<Round[]>("orders?table=" + t.id, token),
+    enabled: past || t.ordered,
+    refetchInterval: 15000,
+  });
+  const rounds =
+    history.data
+      ?.filter((o) => (past ? o.status === "paid" : o.session === t.session))
+      .sort((a, b) => Date.parse(b.placed) - Date.parse(a.placed)) ?? [];
+  const [start, setStart] = useState(
+    () => new Date(Math.floor(Date.now() / 60000) * 60000),
+  );
+  const [picker, pick] = useState<"date" | "time">();
   const [name, setName] = useState(""),
-    [date, setDate] = useState(local.slice(0, 10)),
-    [time, setTime] = useState(local.slice(11, 16)),
     [count, setCount] = useState("2"),
     [minutes, setMinutes] = useState("90"),
     [moving, move] = useState(false);
@@ -37,10 +67,11 @@ export function TableActions({
   const targets = tables.filter(
     (x) =>
       x.status === "free" &&
+      x.capacity >= (t.covers ?? 1) &&
       !x.bookings.some((b) => b.active) &&
       !drafts.some((d) => d.table === x.id),
   );
-  const start = new Date(date + "T" + time + ":00");
+
   const valid =
     !!name.trim() &&
     Number.isFinite(start.getTime()) &&
@@ -52,7 +83,7 @@ export function TableActions({
     +minutes <= 720;
   return (
     <Modal visible onRequestClose={close} animationType="slide">
-      <SafeAreaView style={s.page}>
+      <KeyboardPage>
         <View style={s.row}>
           <Text style={[s.title, { flex: 1 }]}>
             {t.label} · {t.floor}
@@ -66,6 +97,58 @@ export function TableActions({
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ gap: 10, paddingBottom: 30 }}
         >
+          <Text style={s.title}>
+            {tableState(t)} · {t.capacity} seats
+          </Text>
+          {["Available", "Seated"].includes(tableState(t)) && (
+            <Action
+              title={
+                draft ? "Resume draft" : t.session ? "Add round" : "Start order"
+              }
+              onPress={add}
+              disabled={busy}
+            />
+          )}
+          {(t.bill || (t.billable && !draft)) && (
+            <Action
+              title={t.bill ? "Undo checkout" : "Request checkout"}
+              onPress={checkout}
+              disabled={busy}
+            />
+          )}
+          <Action
+            secondary
+            title={past ? "Back to current visit" : "Previous orders"}
+            onPress={() => setPast(!past)}
+          />
+          {(past || t.ordered) && (
+            <View style={s.card}>
+              <Text style={s.title}>
+                {past ? "Previous orders" : "Current visit"}
+              </Text>
+              {history.isError ? (
+                <Text style={s.error} onPress={() => history.refetch()}>
+                  Can’t load history. Retry.
+                </Text>
+              ) : history.isPending ? (
+                <Text style={s.muted}>Loading…</Text>
+              ) : (
+                !rounds.length && <Text style={s.muted}>No orders yet</Text>
+              )}
+              {rounds.map((o) => (
+                <View key={o.id}>
+                  <Text style={s.muted}>
+                    {new Date(o.placed).toLocaleString()}
+                  </Text>
+                  {o.items.map((i) => (
+                    <Text key={i.id} style={s.text}>
+                      {i.quantity} × {i.name} · {i.status} {i.notes}
+                    </Text>
+                  ))}
+                </View>
+              ))}
+            </View>
+          )}
           {t.bookings.map((b) => (
             <View key={b.id} style={s.card}>
               <Text style={s.title}>
@@ -103,7 +186,7 @@ export function TableActions({
               />
             </View>
           ))}
-          {!t.session && !draft && !t.bookings.some((b) => b.active) && (
+          {tableState(t) === "Available" && !draft && (
             <Action
               title="Seat now"
               disabled={busy}
@@ -169,45 +252,91 @@ export function TableActions({
                 ))}
             </>
           )}
-          <View style={s.card}>
-            <Text style={s.title}>New reservation</Text>
-            {(
-              [
-                ["Guest name", name, setName],
-                ["Guests · up to " + t.capacity, count, setCount],
-                ["Date · YYYY-MM-DD", date, setDate],
-                ["Arrival · HH:MM", time, setTime],
-                ["Minutes · 15–720", minutes, setMinutes],
-              ] as const
-            ).map(([label, value, set], i) => (
-              <View key={label}>
-                <Text style={s.muted}>{label}</Text>
-                <TextInput
-                  style={s.input}
-                  value={value}
-                  accessibilityLabel={label}
-                  onChangeText={set}
-                  keyboardType={i === 1 || i === 4 ? "number-pad" : "default"}
-                  maxLength={100}
-                />
+          <Action
+            secondary
+            title={booking ? "Hide reservation form" : "New reservation"}
+            onPress={() => reserve(!booking)}
+          />
+          {booking && (
+            <View style={s.card}>
+              {(
+                [
+                  ["Guest name", name, setName],
+                  ["Guests · up to " + t.capacity, count, setCount],
+                  ["Minutes · 15–720", minutes, setMinutes],
+                ] as const
+              ).map(([label, value, set], i) => (
+                <View key={label}>
+                  <Text style={s.muted}>{label}</Text>
+                  <TextInput
+                    style={s.input}
+                    value={value}
+                    accessibilityLabel={label}
+                    onChangeText={set}
+                    keyboardType={i > 0 ? "number-pad" : "default"}
+                    maxLength={100}
+                  />
+                </View>
+              ))}
+              <View style={s.row}>
+                {(["date", "time"] as const).map((mode) => (
+                  <Pressable
+                    key={mode}
+                    accessibilityRole="button"
+                    style={[
+                      s.tool,
+                      { flex: 1, flexDirection: "column", paddingVertical: 7 },
+                    ]}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      pick(mode);
+                    }}
+                  >
+                    <Text style={s.muted}>
+                      {mode === "date" ? "Date" : "Arrival"}
+                    </Text>
+                    <Text style={s.navLabel}>
+                      {mode === "date"
+                        ? start.toLocaleDateString(undefined, {
+                            month: "short",
+                            day: "numeric",
+                            year: "numeric",
+                          })
+                        : start.toLocaleTimeString(undefined, {
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })}
+                    </Text>
+                  </Pressable>
+                ))}
               </View>
-            ))}
-            <Action
-              title="Reserve table"
-              disabled={!valid || busy}
-              onPress={() =>
-                submit({
-                  action: "reserve",
-                  customer: name,
-                  guests: +count,
-                  starts: start.toISOString(),
-                  minutes: +minutes,
-                })
-              }
-            />
-          </View>
+              {picker && (
+                <DateTimePicker
+                  value={start}
+                  mode={picker}
+                  onChange={(event, value) => {
+                    pick(undefined);
+                    if (event.type === "set" && value) setStart(value);
+                  }}
+                />
+              )}
+              <Action
+                title="Reserve table"
+                disabled={!valid || busy}
+                onPress={() =>
+                  submit({
+                    action: "reserve",
+                    customer: name,
+                    guests: +count,
+                    starts: start.toISOString(),
+                    minutes: +minutes,
+                  })
+                }
+              />
+            </View>
+          )}
         </ScrollView>
-      </SafeAreaView>
+      </KeyboardPage>
     </Modal>
   );
 }

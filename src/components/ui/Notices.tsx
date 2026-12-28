@@ -111,7 +111,7 @@ export function Notices({ session }: { session: Session }) {
           )}
         </View>
         {dismiss.isError && (
-          <Text style={s.error}>Couldn’t dismiss. Retry when connected.</Text>
+          <Text style={s.error}>Can’t dismiss the alert.</Text>
         )}
       </View>
     </>

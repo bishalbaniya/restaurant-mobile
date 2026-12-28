@@ -2,9 +2,9 @@
 
 ## Test with Expo Go
 
-Use Expo Go for SDK 55. From this folder run `bun install --frozen-lockfile` and `bun run dev`. Scan the QR code or press **a** to open Android. Development edits refresh without an APK rebuild.
+Use Expo Go for SDK 55 on the same trusted Wi-Fi network as the computer. Install dependencies with `bun install --frozen-lockfile`. Start the API on loopback. Set `PHONE_API_PORT` in `.env.local` to its port (default 3309). Run `bun run dev --port 8085` with Node 22 or newer. Open the printed Expo Go address on your phone. The phone uses port 3000 for both the app and staff API, including live updates. Metro runs locally on 8085 and uses a cache under `~/.cache/restaurant-metro`.
 
-For a physical phone use the same Wi-Fi network as the development computer. Set `EXPO_PUBLIC_API_ORIGIN` in `.env.local` to the reachable API origin, for example `http://192.168.1.20:3309`. On a trusted development network start the API with `HOST=0.0.0.0` and the matching port. Restart Expo after changing the environment. On an Android emulator use `http://10.0.2.2:3309`.
+Set `PHONE_HOST` to the computer’s private Wi-Fi IPv4 address if multiple interfaces are available. Set `PHONE_PORT` to change the phone-facing port. Use demo data only and stop the development server after testing. For an emulator run `EXPO_PUBLIC_API_ORIGIN=http://10.0.2.2:3309 bun run emulator` with the correct API port.
 
 The alert button cycles between vibration, sound and mute. Alerts use the live foreground feed. Test sound and vibration on a real phone. Expo Go uses its own launcher and permissions.
 

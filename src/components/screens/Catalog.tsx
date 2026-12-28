@@ -67,8 +67,8 @@ export default function Catalog({ session }: { session: Session }) {
     } catch (e) {
       show(
         e instanceof Error && e.message === "409"
-          ? "Dish changed or invalid choices. Reopen to check."
-          : "Check the name, station, amount and your connection.",
+          ? "Can’t save this dish. Check the details."
+          : "Can’t save this dish.",
       );
       void query.refetch();
     } finally {

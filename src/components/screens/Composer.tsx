@@ -27,11 +27,11 @@ function Note({
 }) {
   const [open, toggle] = useState(false);
   return (
-    <View>
+    <View style={{ flexShrink: 1, minWidth: 0 }}>
       <Text
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        style={s.link}
+        style={[s.link, { paddingVertical: 11, fontSize: 14 }]}
         onPress={() => toggle(!open)}
       >
         {open ? "Done" : value ? "✎ " + value : "✎ " + label}
@@ -52,12 +52,20 @@ function Note({
 }
 function Quantity({ n, set }: { n: number; set: (n: number) => void }) {
   return (
-    <View style={s.row}>
+    <View style={[s.row, { gap: 0 }]}>
       {[-1, 1].map((delta) => (
-        <View key={delta} style={s.row}>
+        <View key={delta} style={[s.row, { gap: 0 }]}>
           {delta === 1 && <Text style={s.text}>{n}</Text>}
           <Text
-            style={[s.link, { width: 40, textAlign: "center", fontSize: 19 }]}
+            style={[
+              s.link,
+              {
+                width: 40,
+                paddingVertical: 10,
+                textAlign: "center",
+                fontSize: 19,
+              },
+            ]}
             accessibilityRole="button"
             accessibilityLabel={
               delta === 1 ? "Increase quantity" : "Decrease quantity"
@@ -191,9 +199,8 @@ export function Composer({
     } catch (e) {
       if (e instanceof Error && ["400", "409"].includes(e.message)) {
         save({ ...draft, sent: false });
-        show("Check availability, price and table status.");
-      } else
-        show("Submission uncertain. Retry this exact round when connected.");
+        show("Can’t send this round. Check the details.");
+      } else show("Order unconfirmed. Retry this round.");
     } finally {
       wait(false);
     }
@@ -234,9 +241,23 @@ export function Composer({
         )}
       </View>
       <ScrollView keyboardShouldPersistTaps="handled">
-        <Text style={s.title}>
-          {draft.sent ? "Awaiting confirmation" : "Current round"}
-        </Text>
+        {(draft.sent || draft.items.length > 0) && (
+          <Text style={s.title}>
+            {draft.sent ? "Awaiting confirmation" : "Current round"}
+          </Text>
+        )}
+        {draft.kind !== "dine_in" && !draft.sent && (
+          <View style={{ gap: 6, marginVertical: 10 }}>
+            <Text style={s.muted}>Customer name</Text>
+            <TextInput
+              style={s.input}
+              maxLength={80}
+              placeholder="Name for this order"
+              value={draft.customer ?? ""}
+              onChangeText={(customer) => save({ ...draft, customer })}
+            />
+          </View>
+        )}
         {draft.items.map((v, i) => (
           <View key={i}>
             <View style={s.row}>
@@ -292,23 +313,25 @@ export function Composer({
         ))}
         {!draft.sent && (
           <>
-            <Note
-              label="Order note"
-              limit={400}
-              value={draft.notes}
-              change={(notes) => save({ ...draft, notes })}
-            />
-            <Text
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: !!draft.priority }}
-              style={[
-                s.link,
-                { color: draft.priority ? "#b22538" : "#586174" },
-              ]}
-              onPress={() => save({ ...draft, priority: !draft.priority })}
-            >
-              {draft.priority ? "● Priority" : "○ Priority"}
-            </Text>
+            <View style={s.row}>
+              <Note
+                label="Order note"
+                limit={400}
+                value={draft.notes}
+                change={(notes) => save({ ...draft, notes })}
+              />
+              <Text
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: !!draft.priority }}
+                style={[
+                  s.link,
+                  { color: draft.priority ? "#b22538" : "#586174" },
+                ]}
+                onPress={() => save({ ...draft, priority: !draft.priority })}
+              >
+                {draft.priority ? "● Priority" : "○ Priority"}
+              </Text>
+            </View>
           </>
         )}
         {!draft.sent &&
@@ -348,7 +371,7 @@ export function Composer({
           ) : (
             <>
               <TextInput
-                style={s.input}
+                style={[s.input, { paddingVertical: 9, marginBottom: 4 }]}
                 placeholder="Search dishes or categories"
                 onChangeText={(v) => {
                   page(0);
@@ -362,13 +385,22 @@ export function Composer({
                 </Text>
               )}
               {q.data?.map((d) => (
-                <View style={s.card} key={d.id}>
+                <View
+                  style={{
+                    paddingVertical: 5,
+                    borderBottomWidth: 1,
+                    borderColor: "#dde1e8",
+                  }}
+                  key={d.id}
+                >
                   <View style={s.row}>
-                    <Text style={[s.title, { flex: 1 }]}>{d.name}</Text>
+                    <Text style={[s.title, { flex: 1, fontSize: 16 }]}>
+                      {d.name}
+                    </Text>
                     <Text style={s.muted}>{d.price}</Text>
                   </View>
-                  {dishNote(d)}
-                  <View style={s.row}>
+                  <View style={[s.row, { flexWrap: "wrap", gap: 4 }]}>
+                    {dishNote(d)}
                     {quantity(d)}
                     <Action
                       title={d.groups.length ? "Options" : "Add"}
@@ -397,7 +429,12 @@ export function Composer({
       </ScrollView>
       {!!error && <Text style={s.error}>{error}</Text>}
       <Action
-        disabled={busy || !!dish || !draft.items.length}
+        disabled={
+          busy ||
+          !!dish ||
+          !draft.items.length ||
+          (!draft.sent && draft.kind !== "dine_in" && !draft.customer?.trim())
+        }
         title={draft.sent ? "Retry this round" : "Send to kitchen"}
         onPress={send}
       />

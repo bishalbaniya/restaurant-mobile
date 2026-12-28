@@ -4,6 +4,7 @@
     "slug": "baresto-kitchen",
     "scheme": "baresto",
     "android": {
+      "softwareKeyboardLayoutMode": "resize",
       "package": "np.baresto.kitchen",
       "permissions": [
         "android.permission.VIBRATE"

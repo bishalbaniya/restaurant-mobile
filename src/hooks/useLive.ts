@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, origin, type Session } from "../api/core/client";
@@ -9,6 +9,7 @@ export function useLive(
   logout: () => void,
 ) {
   const client = useQueryClient();
+  const [retrying, setRetrying] = useState(false);
   const trigger = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     if (!session) return;
@@ -21,18 +22,25 @@ export function useLive(
     let delay = 1000;
     async function refresh() {
       if (disposed || refreshing) return;
+      clearTimeout(timer);
+      if (AppState.currentState === "background") return;
       refreshing = true;
       try {
         const next = await api<Session>("session/refresh", undefined, {
           refresh: session!.refresh,
         });
-        if (!disposed) replace(next);
-        else
+        if (!disposed) {
+          setRetrying(false);
+          replace(next);
+        } else
           void api("session", next.token, undefined, "DELETE").catch(() => {});
       } catch (e) {
         if (disposed) return;
         if (e instanceof Error && e.message === "401") logout();
-        else timer = setTimeout(refresh, 10000);
+        else {
+          setRetrying(true);
+          timer = setTimeout(refresh, 10000);
+        }
       } finally {
         refreshing = false;
       }
@@ -93,11 +101,13 @@ export function useLive(
     });
     return () => {
       disposed = true;
+      trigger.current = async () => {};
       clearTimeout(timer);
       clearTimeout(retry);
       ws?.close();
       listener.remove();
     };
   }, [session, client]);
-  return () => trigger.current();
+  const refresh = useCallback(() => trigger.current(), []);
+  return { refresh, retrying };
 }

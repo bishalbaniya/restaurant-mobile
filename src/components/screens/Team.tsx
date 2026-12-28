@@ -1,3 +1,4 @@
+import { PasswordInput } from "../ui/PasswordInput";
 import { useState } from "react";
 import {
   Alert,
@@ -9,7 +10,7 @@ import {
   Pressable,
   Switch,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { KeyboardPage } from "../ui/KeyboardPage";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Session, TeamCommand, TeamData } from "../../types/api";
 import { api } from "../../api/core/client";
@@ -47,25 +48,31 @@ export function Team({
   if (!data)
     return (
       <Text style={s.link} onPress={() => query.refetch()}>
-        {query.isError ? "Couldn’t load team. Retry" : "Loading team…"}
+        {query.isError ? "Can’t load the team. Retry." : "Loading team…"}
       </Text>
     );
   return (
     <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>
-      <View style={s.row}>
-        <Text style={s.link} onPress={() => sites(!branches)}>
-          {branches ? "View employees" : "View branches"}
-        </Text>
-        <Action
-          title={branches ? "Add branch" : "Add employee"}
-          onPress={() =>
-            edit(branches ? { kind: "branch" } : { kind: "staff" })
-          }
-        />
+      <View style={[s.row, { marginBottom: 10, alignItems: "stretch" }]}>
+        <View style={{ flex: 1 }}>
+          <Action
+            secondary
+            title={branches ? "Employees" : "Branches"}
+            onPress={() => sites(!branches)}
+          />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Action
+            title={branches ? "Add branch" : "Add employee"}
+            onPress={() =>
+              edit(branches ? { kind: "branch" } : { kind: "staff" })
+            }
+          />
+        </View>
       </View>
       {query.isError && (
         <Text style={s.error} onPress={() => query.refetch()}>
-          Refresh failed. Retry
+          Can’t refresh. Retry.
         </Text>
       )}
       {branches ? (
@@ -210,8 +217,8 @@ function Edit({
     } catch (e) {
       show(
         e instanceof Error && e.message === "409"
-          ? "Name in use or record changed. Reopen the latest details."
-          : "Couldn’t confirm the change. Refresh the team before retrying.",
+          ? "Can’t save changes. Check the details."
+          : "Can’t save changes.",
       );
       wait(false);
     }
@@ -259,7 +266,7 @@ function Edit({
   }
   return (
     <Modal visible onRequestClose={() => !busy && close()}>
-      <SafeAreaView style={s.page}>
+      <KeyboardPage>
         <ScrollView
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ gap: 14, paddingBottom: 28 }}
@@ -304,13 +311,32 @@ function Edit({
                 {(
                   ["waiter", "kitchen", "cashier", "manager", "admin"] as const
                 ).map((r) => (
-                  <Text
+                  <Pressable
                     key={r}
-                    style={role === r ? s.button : s.input}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: role === r }}
+                    style={[
+                      s.button,
+                      {
+                        width: "48%",
+                        minHeight: 50,
+                        borderWidth: 1,
+                        borderColor: "transparent",
+                      },
+                      role !== r && s.secondaryButton,
+                    ]}
                     onPress={() => assign(r)}
                   >
-                    <Text style={role === r ? s.label : s.text}>{r}</Text>
-                  </Text>
+                    <Text
+                      style={[
+                        s.label,
+                        { textTransform: "capitalize" },
+                        role !== r && { color: s.text.color },
+                      ]}
+                    >
+                      {r}
+                    </Text>
+                  </Pressable>
                 ))}
               </View>
               {role === "admin" && (
@@ -347,7 +373,7 @@ function Edit({
                   <Switch value={active} onValueChange={enable} />
                 </View>
               ) : (
-                <TextInput
+                <PasswordInput
                   style={s.input}
                   placeholder="Password · 8+ characters"
                   secureTextEntry
@@ -372,7 +398,7 @@ function Edit({
                   })
                 }
               />
-              <TextInput
+              <PasswordInput
                 style={s.input}
                 placeholder="Password · 8+ characters"
                 secureTextEntry
@@ -422,7 +448,7 @@ function Edit({
           )}
           {!!error && <Text style={s.error}>{error}</Text>}
         </ScrollView>
-      </SafeAreaView>
+      </KeyboardPage>
     </Modal>
   );
 }
@@ -452,13 +478,13 @@ function MyAccount({
       });
       exit();
     } catch {
-      show("Check your username, current password and connection.");
+      show("Can’t save account changes.");
       wait(false);
     }
   }
   return (
     <Modal visible onRequestClose={() => !busy && close()}>
-      <SafeAreaView style={s.page}>
+      <KeyboardPage>
         <ScrollView
           contentContainerStyle={{ gap: 12, paddingVertical: 20 }}
           keyboardShouldPersistTaps="handled"
@@ -472,14 +498,14 @@ function MyAccount({
             autoCapitalize="none"
           />
           <Text style={s.muted}>Current password</Text>
-          <TextInput
+          <PasswordInput
             style={s.input}
             secureTextEntry
             value={current}
             onChangeText={verify}
           />
           <Text style={s.muted}>New password (optional, 8+ characters)</Text>
-          <TextInput
+          <PasswordInput
             style={s.input}
             secureTextEntry
             value={password}
@@ -498,7 +524,7 @@ function MyAccount({
           />
           <Action title="Cancel" secondary disabled={busy} onPress={close} />
         </ScrollView>
-      </SafeAreaView>
+      </KeyboardPage>
     </Modal>
   );
 }

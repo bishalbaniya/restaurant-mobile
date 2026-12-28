@@ -1,9 +1,10 @@
+import { PasswordInput } from "../components/ui/PasswordInput";
 import { Accent } from "../theme/styles";
 import { Notices } from "../components/ui/Notices";
 import Setup from "../components/screens/Setup";
-import { useState, useEffect } from "react";
-import { ScrollView, Text, TextInput, View, Pressable } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useState, useEffect, useRef } from "react";
+import { ScrollView, Text, View, Pressable, Switch } from "react-native";
+import { KeyboardPage } from "../components/ui/KeyboardPage";
 import * as storage from "expo-secure-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, Session } from "../api/core/client";
@@ -12,11 +13,26 @@ import Kitchen from "../components/screens/Kitchen";
 import { useLive } from "../hooks/useLive";
 import Service from "../components/screens/Service";
 import { Password } from "../components/screens/Password";
+
+function savedSession(): Session | null {
+  try {
+    const value = JSON.parse(storage.getItem("session") || "null");
+    return typeof value?.refresh === "string" && Number.isFinite(value.expires)
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function Home() {
   const client = useQueryClient();
-  const [session, set] = useState<Session | null>(() =>
-    JSON.parse(storage.getItem("session") || "null"),
+  const [session, set] = useState(savedSession);
+  const currentSession = useRef(session);
+  const [restoring, setRestoring] = useState(
+    () => !!session && session.expires <= Date.now(),
   );
+  const [keepSignedIn, setKeepSignedIn] = useState(true);
   const [restaurant, remember] = useState(
     () =>
       storage.getItem("restaurantName") ||
@@ -29,21 +45,36 @@ export default function Home() {
       remember(session.restaurant);
     }
   }, [session?.restaurant]);
+  useEffect(() => {
+    if (session)
+      void client.invalidateQueries({
+        type: "active",
+        predicate: (query) => query.state.error?.message === "401",
+      });
+  }, [session?.token, client]);
   const accent =
     session?.color && session.color !== "#17634e" ? session.color : "#ab4526";
   const [username, user] = useState("");
   const [password, pass] = useState("");
   const [error, show] = useState("");
   const [busy, wait] = useState(false);
-  const refresh = useLive(
+  const { refresh, retrying } = useLive(
     session,
     (next) => {
+      if (currentSession.current !== session) {
+        void api("session", next.token, undefined, "DELETE").catch(() => {});
+        return;
+      }
       if (next.branchId !== session?.branchId || next.role !== session?.role)
         client.clear();
-      storage.setItem("session", JSON.stringify(next));
+      if (keepSignedIn) storage.setItem("session", JSON.stringify(next));
+      currentSession.current = next;
       set(next);
+      setRestoring(false);
     },
-    () => void exit(),
+    () => {
+      if (currentSession.current === session) void exit("Sign in again.");
+    },
   );
   async function login() {
     wait(true);
@@ -55,31 +86,45 @@ export default function Home() {
         password,
       });
 
-      storage.setItem("session", JSON.stringify(result));
+      if (keepSignedIn) storage.setItem("session", JSON.stringify(result));
+      else await storage.deleteItemAsync("session");
       pass("");
       user("");
+      currentSession.current = result;
       set(result);
     } catch (e) {
       show(
         e instanceof Error && e.message === "401"
-          ? "Check your account details."
-          : "Couldn’t sign in. Check your connection and try again.",
+          ? "Incorrect sign-in details."
+          : "Can’t sign in.",
       );
     } finally {
       wait(false);
     }
   }
-  async function exit() {
-    if (session)
-      void api("session", session.token, undefined, "DELETE").catch(() => {});
-    await storage.deleteItemAsync("session");
-    client.clear();
+  async function exit(message = "") {
+    const previous = currentSession.current;
+    if (!previous) return;
+    currentSession.current = null;
+    wait(true);
+    setRestoring(false);
     set(null);
+    client.clear();
+    show(message);
+    void api("session", previous.token, undefined, "DELETE").catch(() => {});
+    try {
+      await storage.deleteItemAsync("session");
+    } catch {
+      show("Can’t clear the saved sign-in.");
+    } finally {
+      wait(false);
+    }
   }
   return (
     <Accent.Provider value={accent}>
-      <SafeAreaView style={s.page}>
+      <KeyboardPage>
         {session &&
+          !restoring &&
           session.role !== "admin" &&
           !session.temporary &&
           session.setup &&
@@ -89,7 +134,21 @@ export default function Home() {
               session={session}
             />
           )}
-        {session ? (
+        {session && restoring ? (
+          <View style={[s.auth, { marginTop: 24 }]}>
+            <Text style={s.heading}>
+              {retrying ? "Can’t reconnect" : "Signing you in…"}
+            </Text>
+            {retrying && (
+              <Pressable accessibilityRole="button" onPress={refresh}>
+                <Text style={s.link}>Try again</Text>
+              </Pressable>
+            )}
+            <Pressable accessibilityRole="button" onPress={() => void exit()}>
+              <Text style={s.link}>Sign out</Text>
+            </Pressable>
+          </View>
+        ) : session ? (
           session.temporary ? (
             <Password session={session} exit={() => exit()} />
           ) : !session.setup && session.role === "admin" ? (
@@ -105,7 +164,11 @@ export default function Home() {
               </Text>
             </View>
           ) : session.role === "kitchen" ? (
-            <Kitchen session={{ ...session, color: accent }} exit={exit} />
+            <Kitchen
+              session={{ ...session, color: accent }}
+              exit={() => exit()}
+              refresh={refresh}
+            />
           ) : (
             <Service
               key={
@@ -113,7 +176,7 @@ export default function Home() {
               }
               session={session}
               refresh={refresh}
-              exit={exit}
+              exit={() => exit()}
             />
           )
         ) : (
@@ -136,7 +199,7 @@ export default function Home() {
               ].map(([label, value, update]) => (
                 <View key={String(label)} style={{ gap: 6 }}>
                   <Text style={s.muted}>{String(label)}</Text>
-                  <TextInput
+                  <PasswordInput
                     accessibilityLabel={String(label)}
                     style={s.input}
                     autoCapitalize="none"
@@ -154,6 +217,15 @@ export default function Home() {
                   />
                 </View>
               ))}
+              <View style={s.row}>
+                <Text style={s.text}>Remember me</Text>
+                <Switch
+                  accessibilityLabel="Remember me"
+                  value={keepSignedIn}
+                  onValueChange={setKeepSignedIn}
+                  disabled={busy}
+                />
+              </View>
               {!!error && (
                 <Text accessibilityRole="alert" style={s.error}>
                   {error}
@@ -176,7 +248,7 @@ export default function Home() {
             </View>
           </ScrollView>
         )}
-      </SafeAreaView>
+      </KeyboardPage>
     </Accent.Provider>
   );
 }

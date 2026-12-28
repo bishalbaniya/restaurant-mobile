@@ -65,8 +65,8 @@ export function Manage({
     } catch (e) {
       show(
         e instanceof Error && e.message === "409"
-          ? "Name in use or record still in use. Check its contents and active orders."
-          : "Could not save. Check the fields and connection.",
+          ? "This name or record is in use."
+          : "Can’t save changes.",
       );
     } finally {
       wait(false);

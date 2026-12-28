@@ -41,7 +41,7 @@ export function Checkout({
             reference: string;
           }>("payments/" + p.requestId, session.token);
           if (!matches(p, found)) {
-            show("Payment details differ. Contact a manager.");
+            show("Payment details don’t match.");
             return;
           }
           recorded = true;
@@ -62,9 +62,9 @@ export function Checkout({
       if (e instanceof Error && ["400", "409"].includes(e.message)) {
         store.removeItemSync(key);
         save(null);
-        show("Payment rejected. Review balance and reference.");
+        show("Can’t record payment. Check the balance.");
         await q.refetch();
-      } else show("Payment uncertain. Check before collecting again.");
+      } else show("Payment unconfirmed. Check before retrying.");
     } finally {
       wait(false);
     }
@@ -80,7 +80,7 @@ export function Checkout({
         />
       ) : q.isError ? (
         <Text style={s.error} onPress={() => q.refetch()}>
-          Unavailable. Tap to retry.
+          Can’t load payments. Retry.
         </Text>
       ) : q.data?.length === 0 ? (
         <Text style={s.muted}>
@@ -114,92 +114,182 @@ function Invoice({
   const [amount, set] = useState(b.balance),
     [method, choose] = useState<Payment["method"]>("cash"),
     [reference, ref] = useState("");
-  const lines = b.receipt.lines.map(
-    (i) => i.quantity + " × " + i.name + "   " + i.total,
-  );
-  const summary = [
-    b.receipt.restaurant,
-    b.receipt.branch,
-    "PAN " + b.receipt.pan,
-    b.number,
-    ...lines,
-    "Tax " + b.tax,
-    "Discount " + b.discount,
-    "Total NPR " + b.total,
-    ...(b.receipt.payments || []).map((p) => p.method + " " + p.amount),
-  ].join("\n");
+  const [open, toggle] = useState(false);
+  const r = b.receipt;
+  const date = b.paid_at ? new Date(b.paid_at).toLocaleString() : "";
+  const items = r.lines.map((i) => [
+    i.quantity +
+      " × " +
+      i.name +
+      (i.options.length
+        ? " (" + i.options.map((o) => o.name).join(", ") + ")"
+        : ""),
+    i.total,
+  ]);
+  const totals = [
+    ["Subtotal", b.subtotal],
+    ["Discount", b.discount],
+    ["Tax", b.tax],
+  ];
+  const payments = (r.payments ?? []).map((p) => [
+    p.method === "online" ? "QR" : p.method,
+    p.amount,
+  ]);
+  function row([name, value]: string[], index: number) {
+    return (
+      <View style={[s.row, { alignItems: "flex-start" }]} key={index}>
+        <Text style={[s.text, { flex: 1 }]}>{name}</Text>
+        <Text style={[s.text, { fontVariant: ["tabular-nums"] }]}>{value}</Text>
+      </View>
+    );
+  }
+  async function share() {
+    const summary = [
+      r.restaurant,
+      r.branch,
+      r.address,
+      r.pan && "PAN " + r.pan,
+      "Receipt " + b.number,
+      date,
+      b.destination,
+      "────────────",
+      ...[...items, ...totals].map(([name, value]) => name + "   " + value),
+      "Total NPR " + b.total,
+      ...payments.map(([method, value]) => "Paid by " + method + "   " + value),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      await Share.share({ message: summary });
+    } catch {
+      Alert.alert("Can’t share receipt.");
+    }
+  }
+  if (history)
+    return (
+      <View style={s.card}>
+        <View style={s.row}>
+          <Text style={[s.title, { flex: 1 }]}>{b.destination}</Text>
+          <Text style={s.wordmark}>NPR {b.total}</Text>
+        </View>
+        <Text style={s.muted}>
+          {b.number} · {date}
+        </Text>
+        {open && (
+          <>
+            <View
+              style={{
+                borderTopWidth: 1,
+                borderColor: "#d3e1db",
+                paddingTop: 14,
+                alignItems: "center",
+                gap: 3,
+              }}
+            >
+              <Text style={s.title}>{r.restaurant}</Text>
+              {[r.branch, r.address, r.pan && "PAN " + r.pan]
+                .filter(Boolean)
+                .map((line, i) => (
+                  <Text key={i} style={s.muted}>
+                    {line}
+                  </Text>
+                ))}
+            </View>
+            {items.map(row)}
+            <View
+              style={{
+                borderTopWidth: 1,
+                borderColor: "#d3e1db",
+                paddingTop: 8,
+                gap: 4,
+              }}
+            >
+              {totals.map(row)}
+            </View>
+            <View style={s.row}>
+              <Text style={s.title}>Total</Text>
+              <Text style={s.title}>NPR {b.total}</Text>
+            </View>
+            {payments.map(row)}
+          </>
+        )}
+        <View style={s.row}>
+          <View style={{ flex: 1 }}>
+            <Action
+              secondary
+              title={open ? "Close receipt" : "View receipt"}
+              onPress={() => toggle(!open)}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Action title="Share text" onPress={share} />
+          </View>
+        </View>
+      </View>
+    );
   return (
     <View style={s.card}>
       <Text style={s.title}>
-        {b.number} · NPR {history ? b.total : b.balance}
+        {b.destination} · {b.number} · NPR {b.balance}
       </Text>
-      <Text style={s.muted}>{lines.join("\n")}</Text>
-      {history ? (
-        <Action
-          title="Share receipt"
-          onPress={() => void Share.share({ message: summary })}
-        />
-      ) : (
-        <>
-          <TextInput
-            style={s.input}
-            keyboardType="decimal-pad"
-            value={amount}
-            onChangeText={set}
-          />
-          <View style={s.row}>
-            {(["cash", "card", "online"] as const).map((m) => (
-              <Text key={m} style={s.link} onPress={() => choose(m)}>
-                {m === method ? "✓ " : ""}
-                {m === "online" ? "QR" : m}
-              </Text>
-            ))}
-          </View>
-          <TextInput
-            value={reference}
-            onChangeText={ref}
-            style={s.input}
-            placeholder={
-              method === "online"
-                ? "Required transaction reference"
-                : "Reference (optional)"
-            }
-          />
-          <Action
-            disabled={
-              disabled ||
-              !validTender(amount, b.balance) ||
-              (method === "online" && !reference.trim())
-            }
-            title="Confirm payment"
-            onPress={() =>
-              Alert.alert(
-                "Received NPR " + amount + "?",
-                method === "online"
-                  ? "Verify the bank credit before confirming."
-                  : "Record " + method + " payment.",
-                [
-                  { text: "Cancel" },
-                  {
-                    text: "Received",
-                    onPress: () =>
-                      collect({
-                        bill: b.id,
-                        expectedBalance: b.balance,
-                        requestId: randomUUID(),
-                        amount,
-                        method,
-                        reference: reference.trim(),
-                        confirmed: true,
-                      }),
-                  },
-                ],
-                { cancelable: true },
-              )
-            }
-          />
-        </>
-      )}
+      {items.map(row)}
+      <TextInput
+        style={s.input}
+        keyboardType="decimal-pad"
+        value={amount}
+        onChangeText={set}
+      />
+      <View style={s.row}>
+        {(["cash", "card", "online"] as const).map((m) => (
+          <Text key={m} style={s.link} onPress={() => choose(m)}>
+            {m === method ? "✓ " : ""}
+            {m === "online" ? "QR" : m}
+          </Text>
+        ))}
+      </View>
+      <TextInput
+        value={reference}
+        onChangeText={ref}
+        style={s.input}
+        placeholder={
+          method === "online"
+            ? "Required transaction reference"
+            : "Reference (optional)"
+        }
+      />
+      <Action
+        disabled={
+          disabled ||
+          !validTender(amount, b.balance) ||
+          (method === "online" && !reference.trim())
+        }
+        title="Confirm payment"
+        onPress={() =>
+          Alert.alert(
+            "Received NPR " + amount + "?",
+            method === "online"
+              ? "Verify the bank credit before confirming."
+              : "Record " + method + " payment.",
+            [
+              { text: "Cancel" },
+              {
+                text: "Received",
+                onPress: () =>
+                  collect({
+                    bill: b.id,
+                    expectedBalance: b.balance,
+                    requestId: randomUUID(),
+                    amount,
+                    method,
+                    reference: reference.trim(),
+                    confirmed: true,
+                  }),
+              },
+            ],
+            { cancelable: true },
+          )
+        }
+      />
     </View>
   );
 }

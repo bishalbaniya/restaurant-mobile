@@ -1,3 +1,4 @@
+import Feather from "@expo/vector-icons/Feather";
 import { StatusBar } from "expo-status-bar";
 import { Slot } from "expo-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -13,6 +14,7 @@ const client = new QueryClient({
 });
 export default function Layout() {
   const [loaded, error] = useFonts({
+    ...Feather.font,
     Geist: Geist_400Regular,
     GeistSemibold: Geist_600SemiBold,
   });

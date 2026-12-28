@@ -1,5 +1,6 @@
+import { PasswordInput } from "../ui/PasswordInput";
 import { useState } from "react";
-import { Text, TextInput, ScrollView } from "react-native";
+import { Text, ScrollView } from "react-native";
 import { api, type Session } from "../../api/core/client";
 import { s } from "../../theme/styles";
 import { Action } from "../ui/Action";
@@ -24,27 +25,25 @@ export function Password({
       <Text style={s.muted}>
         Use at least 12 characters. Sign in again after saving.
       </Text>
-      <TextInput
+      <PasswordInput
         style={s.input}
         secureTextEntry
         placeholder="Current password"
         onChangeText={old}
       />
-      <TextInput
+      <PasswordInput
         style={s.input}
         secureTextEntry
         placeholder="New password"
         onChangeText={update}
       />
-      <TextInput
+      <PasswordInput
         style={s.input}
         secureTextEntry
         placeholder="Repeat new password"
         onChangeText={confirm}
       />
-      {error && (
-        <Text style={s.error}>Check your password and connection.</Text>
-      )}
+      {error && <Text style={s.error}>Can’t change the password.</Text>}
       <Action
         title="Save password"
         disabled={

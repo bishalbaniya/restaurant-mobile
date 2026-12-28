@@ -71,8 +71,8 @@ export default function Manage({ session, refresh }: Props) {
     } catch (e) {
       show(
         e instanceof Error && e.message === "409"
-          ? "Settings changed. Go back and reopen."
-          : "Check your entries and connection before retrying.",
+          ? "Settings changed. Reload and try again."
+          : "Can’t save changes.",
       );
     } finally {
       wait(false);

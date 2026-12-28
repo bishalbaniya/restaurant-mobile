@@ -1,3 +1,5 @@
+import { groups } from "../../utils/serviceGroups";
+import { Action } from "../ui/Action";
 import { useEffect, useState } from "react";
 import {
   FlatList,
@@ -14,9 +16,13 @@ import { WorkspaceHeader } from "../ui/WorkspaceHeader";
 export default function Kitchen({
   session,
   exit,
+  refresh,
+  embedded = false,
 }: {
   session: Session;
-  exit: () => Promise<void>;
+  exit: () => void;
+  refresh: () => Promise<void>;
+  embedded?: boolean;
 }) {
   const [station, filter] = useState("All");
   const q = useQuery({
@@ -25,37 +31,38 @@ export default function Kitchen({
     refetchInterval: 30000,
   });
   const action = useMutation({
-    mutationFn: (line: Line) =>
-      api("kitchen/" + line.id, session.token, {
-        status: line.status === "pending" ? "preparing" : "ready",
+    mutationFn: (rows: Line[]) =>
+      api("kitchen", session.token, {
+        ids: rows.map((i) => i.id),
+        status: rows[0].status === "pending" ? "preparing" : "ready",
       }),
     onSettled: async () => {
       await q.refetch();
     },
   });
   useEffect(() => {
-    if (q.error?.message === "401") void exit();
-  }, [q.error]);
+    if (q.error?.message === "401") void refresh();
+  }, [q.error, refresh]);
   const lines = q.data?.filter(
     (i) => station === "All" || station === i.station,
   );
-  const tickets = new Map<string, Line[]>();
-  for (const line of lines ?? []) {
-    if (!tickets.has(line.ticket)) tickets.set(line.ticket, []);
-    tickets.get(line.ticket)!.push(line);
-  }
+  const tickets = groups(lines ?? [], (i) => i.ticket);
   const stations = Array.from(
     new Set(["All", station, ...(q.data ?? []).map((i) => i.station)]),
   );
   return (
     <>
-      <WorkspaceHeader session={session} exit={exit} />
-      <Text
-        accessibilityRole="header"
-        style={[s.heading, { marginBottom: 12 }]}
-      >
-        Kitchen
-      </Text>
+      {!embedded && (
+        <>
+          <WorkspaceHeader session={session} exit={exit} />
+          <Text
+            accessibilityRole="header"
+            style={[s.heading, { marginBottom: 12 }]}
+          >
+            Kitchen
+          </Text>
+        </>
+      )}
       {stations.length > 1 && (
         <ScrollView
           horizontal
@@ -88,59 +95,108 @@ export default function Kitchen({
       )}
       {action.isError && (
         <Text style={s.error} onPress={() => action.reset()}>
-          Update uncertain. Check the queue. Dismiss
+          Can’t confirm the update. Check the queue.
         </Text>
       )}
       {q.isError ? (
         <Text style={s.error} onPress={() => q.refetch()}>
-          Queue unavailable. Tap to reconnect.
+          Can’t load the queue. Retry.
         </Text>
       ) : q.isPending ? (
         <ActivityIndicator color={green} />
       ) : (
         <FlatList
-          data={Array.from(tickets.values())}
-          keyExtractor={([i]) => i.ticket}
+          data={tickets}
+          keyExtractor={([i]) => i.session ?? "pickup" + i.ticket}
           refreshing={q.isRefetching}
           onRefresh={() => q.refetch()}
           ListEmptyComponent={
             <Text style={s.muted}>No tickets waiting at this station.</Text>
           }
           renderItem={({ item: [i, ...rest] }) => (
-            <View style={s.card}>
+            <View style={[s.card, s.compactCard]}>
               <View style={s.row}>
-                <Text style={s.text}>
-                  {i.destination} · #{i.ticket}
-                </Text>
+                <Text style={[s.title, { flex: 1 }]}>{i.destination}</Text>
+                {i.priority && (
+                  <Text style={[s.error, { paddingVertical: 0 }]}>
+                    ● Priority
+                  </Text>
+                )}
                 <Text style={s.muted}>{i.minutes} min</Text>
               </View>
-              {i.priority && <Text style={s.error}>● Priority</Text>}
-              {!!i.orderNote && <Text style={s.text}>{i.orderNote}</Text>}
+              {rest.length > 0 && (
+                <View style={s.row}>
+                  {(["pending", "preparing"] as const).map((status) => {
+                    const rows = [i, ...rest].filter(
+                      (line) => line.status === status,
+                    );
+                    return (
+                      rows.length > 0 && (
+                        <View key={status} style={{ flex: 1 }}>
+                          <Action
+                            secondary
+                            disabled={action.isPending}
+                            title={
+                              (status === "pending"
+                                ? "Start all"
+                                : "Mark all ready") +
+                              " (" +
+                              rows.length +
+                              ")"
+                            }
+                            onPress={() => action.mutate(rows)}
+                          />
+                        </View>
+                      )
+                    );
+                  })}
+                </View>
+              )}
               {[i, ...rest].map((i) => (
                 <View
                   key={i.id}
                   style={{
-                    gap: 8,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
                     borderTopWidth: 1,
                     borderColor: "#dde1e8",
-                    paddingTop: 10,
+                    paddingTop: 6,
                   }}
                 >
-                  <Text style={s.title}>
-                    {i.quantity} × {i.dish}
-                  </Text>
-                  <Text style={s.muted}>
-                    {[i.station, ...i.modifiers, i.notes]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[s.title, { fontSize: 16 }]}>
+                      {i.quantity} × {i.dish}
+                    </Text>
+                    <Text style={s.muted}>
+                      {[
+                        i.station,
+                        i.status,
+                        rest.length ? i.minutes + " min" : "",
+                        ...i.modifiers,
+                        i.notes,
+                        i.orderNote,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Text>
+                  </View>
                   <Pressable
                     accessibilityRole="button"
                     disabled={action.isPending}
-                    style={[s.button, { backgroundColor: session.color }]}
-                    onPress={() => action.mutate(i)}
+                    style={[
+                      s.button,
+                      {
+                        backgroundColor: session.color,
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        maxWidth: "43%",
+                        opacity: action.isPending ? 0.5 : 1,
+                      },
+                    ]}
+                    onPress={() => action.mutate([i])}
                   >
-                    <Text style={s.label}>
+                    <Text style={[s.label, { fontSize: 14 }]}>
                       {i.status === "pending"
                         ? "Start preparing"
                         : "Mark ready"}

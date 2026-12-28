@@ -54,8 +54,8 @@ export default function Setup({
         await refresh();
       show(
         e instanceof Error && e.message === "400"
-          ? "Check your email and business details."
-          : "Couldn’t confirm setup. Check your connection and sign in again before retrying.",
+          ? "Check the business details."
+          : "Can’t confirm setup.",
       );
     } finally {
       wait(false);

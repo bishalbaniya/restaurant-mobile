@@ -1,3 +1,11 @@
+import Layout from "./Layout";
+import {
+  floorPlans,
+  groups,
+  tableState,
+  time,
+} from "../../utils/serviceGroups";
+import { navigation } from "../../utils/navigation";
 import BranchTools from "./BranchTools";
 import { TableActions } from "./TableActions";
 import { Manage } from "./Manage";
@@ -11,6 +19,7 @@ import {
   ScrollView,
   View,
   BackHandler,
+  Keyboard,
   useWindowDimensions,
 } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -24,6 +33,19 @@ import { Action } from "../ui/Action";
 import { WorkspaceHeader } from "../ui/WorkspaceHeader";
 import { Checkout } from "./Checkout";
 import { Composer } from "./Composer";
+import Feather from "@expo/vector-icons/Feather";
+import Kitchen from "./Kitchen";
+
+const icons: Record<string, keyof typeof Feather.glyphMap> = {
+  Tables: "grid",
+  Orders: "clipboard",
+  Kitchen: "coffee",
+  Checkout: "credit-card",
+  Receipts: "file-text",
+  Manage: "settings",
+  Team: "users",
+};
+
 export default function Service({
   session,
   exit,
@@ -40,22 +62,26 @@ export default function Service({
     const old = JSON.parse(store.getItemSync(key) || "[]");
     return (Array.isArray(old) ? old : [old]).filter((b) => b?.items.length);
   });
+  const { width } = useWindowDimensions();
+  const [dockWidth, measureDock] = useState(width - 8);
+  const [editingLayout, editLayout] = useState(false);
+  const [filters, showFilters] = useState(false);
+  const [expanded, expand] = useState<string[]>([]);
   const [filter, search] = useState("");
+  const [state, setState] = useState("");
   const [area, chooseArea] = useState("");
-  const tabs =
-    session.role === "cashier"
-      ? ["Checkout", "Receipts", "Orders"]
-      : session.role === "waiter"
-        ? ["Tables", "Orders"]
-        : [
-            "Tables",
-            "Orders",
-            "Checkout",
-            "Receipts",
-            ...(session.owner ? ["Team", "Manage"] : ["Manage"]),
-          ];
-  const { width, fontScale } = useWindowDimensions();
-  const wrapTabs = width < tabs.length * 86 * fontScale + 32;
+  const { tabs, tools } = navigation(session);
+  const [typing, setTyping] = useState(() => Keyboard.isVisible());
+  useEffect(() => {
+    const open = Keyboard.addListener("keyboardDidShow", () => setTyping(true));
+    const close = Keyboard.addListener("keyboardDidHide", () =>
+      setTyping(false),
+    );
+    return () => {
+      open.remove();
+      close.remove();
+    };
+  }, []);
   const [tab, go] = useState(tabs[0]);
   const [busy, wait] = useState(false),
     [message, show] = useState("");
@@ -70,7 +96,7 @@ export default function Service({
     setDrafts(next);
     setBasket(b);
   }
-  function start(destination: string, table?: Table) {
+  function start(destination: string, table?: Pick<Table, "id" | "session">) {
     const existing = table && drafts.find((item) => item.table === table.id);
     if (existing) return setBasket(existing);
     save({
@@ -104,12 +130,20 @@ export default function Service({
   useEffect(() => {
     if (editing) return;
     const listener = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (editingLayout) {
+        editLayout(false);
+        return true;
+      }
       if (tab === "Tables" && filter) {
         search("");
         return true;
       }
       if (tab === "Tables" && area) {
         chooseArea("");
+        return true;
+      }
+      if (tab === "Tables" && state) {
+        setState("");
         return true;
       }
       if (tab !== tabs[0]) {
@@ -119,7 +153,7 @@ export default function Service({
       return false;
     });
     return () => listener.remove();
-  }, [tab, editing, filter, area]);
+  }, [tab, editing, filter, area, state, editingLayout]);
   async function act(path: string, body: object, target?: Table) {
     wait(true);
     show("");
@@ -140,14 +174,83 @@ export default function Service({
         setDrafts(next);
       }
       choose("");
-      await client.invalidateQueries({ queryKey: ["tables"] });
-      await client.invalidateQueries({ queryKey: ["orders"] });
+      await Promise.all(
+        ["tables", "orders", "kitchen", "bills"].map((key) =>
+          client.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
     } catch {
-      show("Couldn’t update. Refresh before retrying.");
+      show(
+        path === "checkout/undo"
+          ? "Can’t undo checkout."
+          : "Can’t update. Refresh and try again.",
+      );
     } finally {
       wait(false);
     }
   }
+  const matches = (t: Table) =>
+    (!state || state === tableState(t)) &&
+    (!area || area === t.floor) &&
+    (t.label + " " + t.floor)
+      .toLowerCase()
+      .includes(filter.trim().toLowerCase());
+  const plans =
+    tab === "Tables" && !editing ? floorPlans(tables.data ?? []) : [];
+  function seat(t: Table, placed = false) {
+    const status = tableState(t);
+    const [backgroundColor, color, borderColor] = {
+      Available: ["white", "#166044", "#cbded4"],
+      Reserved: ["#f4effd", "#633d94", "#d6c7ed"],
+      Seated: ["#fff5df", "#83420c", "#eed3a1"],
+      Checkout: ["#edf3ff", "#214891", "#b9cdf1"],
+      Unavailable: ["#eee", "#555", "#ddd"],
+    }[status];
+    return (
+      <Pressable
+        key={t.id}
+        accessibilityRole="button"
+        accessibilityLabel={t.label + " · " + status + " · " + t.floor}
+        disabled={busy}
+        onPress={() => {
+          show("");
+          choose(t.id);
+        }}
+        style={({ pressed }) => [
+          {
+            backgroundColor,
+            borderColor,
+            borderWidth: 1,
+            borderRadius:
+              placed && ["circle", "round"].includes(t.shape) ? 100 : 10,
+            justifyContent: "center",
+            alignItems: "center",
+            paddingHorizontal: 4,
+            opacity: pressed ? 0.65 : 1,
+          },
+          placed
+            ? { flex: 1 }
+            : { height: 64, width: (width - 32 - 7 * (columns - 1)) / columns },
+        ]}
+      >
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={[s.title, { color, fontSize: 16 }]}
+        >
+          {t.label}
+        </Text>
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={[s.muted, { color, fontSize: 12 }]}
+        >
+          {drafts.some((d) => d.table === t.id) ? "Draft" : status}
+        </Text>
+      </Pressable>
+    );
+  }
+  const columns = Math.max(2, Math.floor((width - 25) / 95));
   if (editing && basket)
     return (
       <Composer
@@ -167,6 +270,16 @@ export default function Service({
       {table && (
         <TableActions
           t={table}
+          token={session.token}
+          add={() => {
+            choose("");
+            start(table.label + " · " + table.floor, table);
+          }}
+          checkout={() =>
+            table.bill
+              ? act("checkout/undo", { bill: table.bill })
+              : act("checkout", { order: table.billable })
+          }
           tables={tables.data ?? []}
           drafts={drafts}
           busy={busy}
@@ -179,14 +292,39 @@ export default function Service({
           }
         />
       )}
-      <WorkspaceHeader session={session} exit={exit} />
-      <Text
-        accessibilityRole="header"
-        style={[s.heading, { marginBottom: 12 }]}
-      >
-        {tab}
-      </Text>
-      {tab === "Tables" && drafts.length > 0 && (
+      {!typing && (
+        <>
+          <WorkspaceHeader session={session} exit={exit} />
+          <View style={[s.row, { marginBottom: 12, flexWrap: "wrap" }]}>
+            <Text accessibilityRole="header" style={s.heading}>
+              {tab}
+            </Text>
+            <View style={s.row}>
+              {tools.map((t) => (
+                <Pressable
+                  key={t}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: t === tab }}
+                  disabled={busy}
+                  onPress={() => {
+                    show("");
+                    editLayout(false);
+                    go(t);
+                  }}
+                  style={({ pressed }) => [
+                    s.tool,
+                    (pressed || t === tab) && s.selected,
+                  ]}
+                >
+                  <Feather name={icons[t]} size={17} color={session.color} />
+                  <Text style={s.navLabel}>{t}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        </>
+      )}
+      {!typing && tab === "Tables" && drafts.length > 0 && (
         <View>
           <ScrollView
             horizontal
@@ -199,7 +337,7 @@ export default function Service({
                 style={[s.card, { maxWidth: 230, marginBottom: 0 }]}
                 onPress={() => setBasket(item)}
               >
-                <Text style={s.title}>{item.destination}</Text>
+                <Text style={s.title}>{item.customer || item.destination}</Text>
                 <Text numberOfLines={1} style={s.muted}>
                   {item.sent ? "Check submission" : "Resume"} ·{" "}
                   {item.names.join(", ")}
@@ -214,230 +352,400 @@ export default function Service({
           {message}
         </Text>
       )}
-      {tab === "Manage" && !session.owner ? (
+      {tab === "Kitchen" ? (
+        <Kitchen embedded session={session} exit={exit} refresh={refresh} />
+      ) : tab === "Manage" && !session.owner ? (
         <BranchTools session={session} refresh={refresh} />
       ) : tab === "Manage" && session.owner ? (
         <Manage session={session} refresh={refresh} />
       ) : tab === "Team" && session.owner ? (
         <Team session={session} exit={exit} />
       ) : tab === "Tables" ? (
-        <>
-          <View style={[s.row, { marginBottom: 12 }]}>
-            {["Takeaway", "Delivery"].map((name) => (
-              <View key={name} style={{ flex: 1 }}>
-                <Action secondary title={name} onPress={() => start(name)} />
-              </View>
-            ))}
-          </View>
+        editingLayout ? (
+          <>
+            <Action
+              secondary
+              title="Back to tables"
+              onPress={() => editLayout(false)}
+            />
+            <Layout session={session} />
+          </>
+        ) : (
           <FlatList
+            keyboardShouldPersistTaps="handled"
             ListHeaderComponent={
               <>
-                <TextInput
-                  style={[s.input, { marginBottom: 12 }]}
-                  placeholder="Find a table, floor or room"
-                  value={filter}
-                  onChangeText={search}
-                />
-                {(areas.length > 1 || !!area) && (
-                  <ScrollView
-                    horizontal
-                    keyboardShouldPersistTaps="handled"
-                    contentContainerStyle={{ gap: 6, paddingBottom: 12 }}
+                <View style={{ flexDirection: "row", gap: 4, marginBottom: 8 }}>
+                  <Pressable
+                    style={[s.tool, { flex: 1, paddingHorizontal: 3 }]}
+                    onPress={() => showFilters(!filters)}
                   >
-                    {["", ...areas].map((a) => (
-                      <Pressable
-                        key={a}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: a === area }}
-                        onPress={() => chooseArea(a)}
-                        style={[
-                          s.navButton,
-                          { paddingHorizontal: 12 },
-                          area === a && {
-                            backgroundColor: session.color + "18",
-                          },
-                        ]}
+                    <Text style={s.navLabel} numberOfLines={1}>
+                      {state || area || filter || "Filter"}
+                    </Text>
+                  </Pressable>
+                  {["Takeaway", "Delivery"].map((name) => (
+                    <Pressable
+                      key={name}
+                      style={[s.tool, { flex: 1, paddingHorizontal: 3 }]}
+                      onPress={() => start(name)}
+                    >
+                      <Text
+                        style={s.navLabel}
+                        adjustsFontSizeToFit
+                        numberOfLines={1}
                       >
-                        <Text
-                          style={[
-                            s.navLabel,
-                            area === a && { color: session.color },
-                          ]}
-                        >
-                          {a || "All areas"}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
+                        {name}
+                      </Text>
+                    </Pressable>
+                  ))}
+                  {tools.includes("Manage") && (
+                    <Pressable
+                      accessibilityLabel="Edit layout"
+                      accessibilityRole="button"
+                      style={s.tool}
+                      onPress={() => editLayout(true)}
+                    >
+                      <Feather name="edit-3" size={18} color={session.color} />
+                    </Pressable>
+                  )}
+                </View>
+                {filters && (
+                  <>
+                    <TextInput
+                      style={[s.input, { marginBottom: 12 }]}
+                      placeholder="Find a table, floor or room"
+                      value={filter}
+                      onChangeText={search}
+                    />
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      keyboardShouldPersistTaps="handled"
+                      contentContainerStyle={{ gap: 6, paddingBottom: 8 }}
+                    >
+                      {["", "Available", "Seated", "Reserved", "Checkout"].map(
+                        (x) => (
+                          <Pressable
+                            key={x}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: state === x }}
+                            onPress={() => setState(x)}
+                            style={[
+                              s.tool,
+                              state === x && { backgroundColor: s.title.color },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                s.navLabel,
+                                state === x && { color: "white" },
+                              ]}
+                            >
+                              {x || "All"} ·{" "}
+                              {tables.data?.filter(
+                                (t) => !x || tableState(t) === x,
+                              ).length ?? 0}
+                            </Text>
+                          </Pressable>
+                        ),
+                      )}
+                    </ScrollView>
+                    {(areas.length > 1 || !!area) && (
+                      <ScrollView
+                        horizontal
+                        keyboardShouldPersistTaps="handled"
+                        contentContainerStyle={{ gap: 6, paddingBottom: 12 }}
+                      >
+                        {["", ...areas].map((a) => (
+                          <Pressable
+                            key={a}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: a === area }}
+                            onPress={() => chooseArea(a)}
+                            style={[
+                              s.navButton,
+                              { paddingHorizontal: 12 },
+                              area === a && {
+                                backgroundColor: session.color + "18",
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                s.navLabel,
+                                area === a && { color: session.color },
+                              ]}
+                            >
+                              {a || "All areas"}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    )}
+                    {state || area || filter ? (
+                      <Text
+                        style={s.link}
+                        onPress={() => {
+                          search("");
+                          chooseArea("");
+                          setState("");
+                          showFilters(false);
+                        }}
+                      >
+                        Clear filters
+                      </Text>
+                    ) : null}
+                  </>
                 )}
               </>
             }
-            data={tables.data?.filter(
-              (t) =>
-                (!area || area === t.floor) &&
-                (t.label + " " + t.floor)
-                  .toLowerCase()
-                  .includes(filter.trim().toLowerCase()),
+            data={plans.filter(
+              (f) => f.placed.some(matches) || f.loose.some(matches),
             )}
-            numColumns={2}
-            columnWrapperStyle={{ gap: 10 }}
-            keyExtractor={(i) => i.id}
-            refreshing={tables.isFetching}
+            keyExtractor={(f) => f.id}
+            refreshing={tables.isRefetching}
             onRefresh={() => tables.refetch()}
             ListEmptyComponent={
               <Text style={s.muted}>
                 {tables.isError
-                  ? "Tables unavailable. Pull to refresh."
+                  ? "Can’t load tables."
                   : tables.isPending
-                    ? "Loading tables…"
-                    : filter
-                      ? "No matching tables."
-                      : "No tables configured."}
+                    ? "Loading…"
+                    : "No matching tables"}
               </Text>
             }
-            renderItem={({ item: t }) => (
-              <View
-                style={[
-                  s.card,
-                  { flex: 1, padding: 10 },
-                  t.session && {
-                    backgroundColor: t.checkout ? "#edf2fd" : "#fff7e9",
-                  },
-                ]}
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={
-                    busy ||
-                    t.checkout ||
-                    (!t.session && t.bookings.some((b) => b.active)) ||
-                    !["free", "occupied"].includes(t.status)
-                  }
-                  onPress={() => start(t.label + " · " + t.floor, t)}
-                >
-                  <Text style={s.title}>{t.label}</Text>
-                  <Text style={s.muted}>
-                    {t.floor} · {t.capacity} seats
-                  </Text>
-                  <Text style={s.link}>
-                    {t.checkout
-                      ? "At checkout"
-                      : drafts.some((d) => d.table === t.id)
-                        ? "Resume draft"
-                        : t.session
-                          ? "Add round"
-                          : t.bookings.some((b) => b.active)
-                            ? "Reserved"
-                            : "Start order"}
-                  </Text>
-                </Pressable>
-                {t.billable && !drafts.some((d) => d.table === t.id) && (
-                  <Action
-                    title="Request checkout"
-                    disabled={busy}
-                    onPress={() => act("checkout", { order: t.billable })}
-                  />
-                )}
-                {t.bookings.length > 0 && (
-                  <Text style={s.muted}>
-                    {t.bookings[0].customer} ·{" "}
-                    {new Date(t.bookings[0].starts).toLocaleString()}
-                  </Text>
-                )}
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={busy}
-                  onPress={() => {
-                    show("");
-                    choose(t.id);
-                  }}
-                >
-                  <Text style={[s.link, { color: "#384e70" }]}>
-                    {t.session ? "Table options" : "Reserve or seat"}
-                  </Text>
-                </Pressable>
-              </View>
-            )}
+            renderItem={({ item: f }) => {
+              const size = Math.max(f.width, Math.min(width - 32, 680));
+              const placed = f.placed.filter(matches);
+              return (
+                <View style={{ marginBottom: 14, gap: 7 }}>
+                  <Text style={s.navLabel}>{f.name}</Text>
+                  {placed.length > 0 && (
+                    <ScrollView horizontal keyboardShouldPersistTaps="handled">
+                      <View
+                        style={{ width: size, height: (size * f.span) / 100 }}
+                      >
+                        {placed.map((t) => (
+                          <View
+                            key={t.id}
+                            style={{
+                              position: "absolute",
+                              left: (size * t.x) / 100,
+                              top: (size * (t.y - f.top)) / 100,
+                              width: (size * t.w) / 100,
+                              height: (size * t.h) / 100,
+                              padding: 2,
+                            }}
+                          >
+                            {seat(t, true)}
+                          </View>
+                        ))}
+                      </View>
+                    </ScrollView>
+                  )}
+                  <View
+                    style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}
+                  >
+                    {f.loose.filter(matches).map((t) => seat(t))}
+                  </View>
+                </View>
+              );
+            }}
           />
-        </>
+        )
       ) : tab === "Orders" ? (
         <FlatList
-          data={orders.data}
+          data={groups(orders.data ?? [], (o) => o.id)}
           refreshing={orders.isFetching}
           onRefresh={() => orders.refetch()}
-          keyExtractor={(o) => o.id}
+          keyExtractor={([o]) => o.session ?? "pickup" + o.id}
           ListEmptyComponent={
             <Text style={s.muted}>
               {orders.isError
-                ? "Orders unavailable"
+                ? "Can’t load orders."
                 : orders.isPending
                   ? "Loading…"
                   : "No active orders"}
             </Text>
           }
-          renderItem={({ item: o }) => (
-            <View style={s.card}>
-              <Text style={s.title}>
-                {o.destination} · #{o.id}
-              </Text>
-              {o.priority && <Text style={s.error}>● Priority</Text>}
-              {!!o.notes && <Text style={s.text}>{o.notes}</Text>}
-              {o.items.map((line) => (
-                <View key={line.id}>
-                  <Text style={s.text}>
-                    {line.quantity} × {line.name} {line.notes}
+          renderItem={({ item: rounds }) => {
+            const first = rounds[0],
+              key = first.session ?? "pickup" + first.id;
+            const details = expanded.includes(key);
+            const items = rounds.flatMap((o) => o.items);
+            const ready = items
+              .filter((i) => i.status === "ready")
+              .map((i) => i.id);
+            const serveLabel = items.every(
+              (i) => i.status === "ready" || i.status === "served",
+            )
+              ? "Mark all served"
+              : "Mark ready items served";
+            const served = items.reduce(
+              (n, i) => n + (i.status === "served" ? i.quantity : 0),
+              0,
+            );
+            const checkout =
+              rounds.every((o) => o.status === "served") &&
+              !drafts.some((d) => first.session && d.session === first.session);
+            return (
+              <View style={[s.card, { gap: 4, padding: 12 }]}>
+                <View style={s.row}>
+                  <Text style={[s.title, { flex: 1 }]}>
+                    {first.destination}
                   </Text>
-                  {line.status === "ready" ? (
-                    <Action
+                  {first.tableId && first.status !== "bill_requested" && (
+                    <Pressable
+                      style={s.tool}
                       disabled={busy}
-                      title="Mark served"
-                      onPress={() => act("items/" + line.id + "/serve", {})}
-                    />
-                  ) : (
-                    <Text style={s.muted}>{line.status}</Text>
+                      onPress={() =>
+                        start(first.destination, {
+                          id: first.tableId!,
+                          session: first.session,
+                        })
+                      }
+                    >
+                      <Text style={s.navLabel}>+ Add round</Text>
+                    </Pressable>
                   )}
                 </View>
-              ))}
-              {o.status === "served" && (
-                <Action
-                  disabled={busy}
-                  title="Request checkout"
-                  onPress={() => act("checkout", { order: o.id })}
-                />
-              )}
-              {o.status === "bill_requested" && (
-                <Text style={s.muted}>At checkout</Text>
-              )}
-            </View>
-          )}
+                {rounds
+                  .filter(
+                    (o) =>
+                      details || o.items.some((i) => i.status !== "served"),
+                  )
+                  .map((o) => (
+                    <View key={o.id} style={{ gap: 3 }}>
+                      <Text style={s.muted}>
+                        {time(o.placed)}
+                        {o.priority && <Text style={s.error}> · Priority</Text>}
+                        {o.notes ? " · " + o.notes : ""}
+                      </Text>
+                      {o.items
+                        .filter((i) => details || i.status !== "served")
+                        .map((i) => (
+                          <View key={i.id} style={s.row}>
+                            <Text style={[s.text, { flex: 1 }]}>
+                              {i.quantity} × {i.name} {i.notes}
+                            </Text>
+                            <Text style={s.muted}>{i.status}</Text>
+                          </View>
+                        ))}
+                    </View>
+                  ))}
+                {ready.length > 0 && (
+                  <Action
+                    title={serveLabel}
+                    disabled={busy}
+                    onPress={() => act("items/serve", { ids: ready })}
+                  />
+                )}
+                {(served > 0 || first.bill || checkout) && (
+                  <View style={s.row}>
+                    {served > 0 && (
+                      <Pressable
+                        style={{
+                          flex: 1,
+                          justifyContent: "center",
+                          minHeight: 44,
+                        }}
+                        accessibilityState={{ expanded: details }}
+                        onPress={() =>
+                          expand(
+                            details
+                              ? expanded.filter((k) => k !== key)
+                              : [...expanded, key],
+                          )
+                        }
+                      >
+                        <Text style={s.navLabel}>
+                          {served} served {details ? "▴" : "▾"}
+                        </Text>
+                      </Pressable>
+                    )}
+                    {first.bill ? (
+                      <Action
+                        secondary
+                        disabled={busy}
+                        title="Undo checkout"
+                        onPress={() =>
+                          act("checkout/undo", { bill: first.bill })
+                        }
+                      />
+                    ) : checkout ? (
+                      <Action
+                        disabled={busy}
+                        title="Checkout"
+                        onPress={() => act("checkout", { order: first.id })}
+                      />
+                    ) : first.status === "bill_requested" ? (
+                      <Text style={s.muted}>Payment started</Text>
+                    ) : null}
+                  </View>
+                )}
+              </View>
+            );
+          }}
         />
       ) : (
         <Checkout key={tab} session={session} history={tab === "Receipts"} />
       )}
-      <View style={s.nav}>
-        <View style={s.navItems}>
-          {tabs.map((t) => (
-            <Pressable
-              key={t}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: t === tab }}
-              onPress={() => go(t)}
-              style={({ pressed }) => [
-                s.navButton,
-                { flexBasis: 0 },
-                wrapTabs && { flexBasis: tabs.length === 6 ? "30%" : "45%" },
-                (pressed || t === tab) && {
-                  backgroundColor: session.color + "18",
-                },
-              ]}
-            >
-              <Text style={[s.navLabel, t === tab && { color: session.color }]}>
-                {t}
-              </Text>
-            </Pressable>
-          ))}
+      {!typing && (
+        <View style={s.nav}>
+          <View
+            style={s.navItems}
+            onLayout={(event) => measureDock(event.nativeEvent.layout.width)}
+          >
+            {tabs.map((t) => (
+              <Pressable
+                key={t}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: t === tab }}
+                disabled={busy}
+                onPress={() => {
+                  show("");
+                  editLayout(false);
+                  go(t);
+                }}
+                style={({ pressed }) => [
+                  s.navButton,
+                  s.dockItem,
+                  (pressed || t === tab) && {
+                    backgroundColor: session.color + "18",
+                  },
+                ]}
+              >
+                <Feather
+                  name={icons[t]}
+                  size={22}
+                  color={t === tab ? session.color : s.navLabel.color}
+                />
+                <Text
+                  adjustsFontSizeToFit
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.15}
+                  style={[
+                    s.dockLabel,
+                    {
+                      fontSize: Math.min(
+                        14,
+                        Math.max(
+                          10,
+                          Math.floor((dockWidth / tabs.length - 4) / 4.8),
+                        ),
+                      ),
+                    },
+                    t === tab && { color: session.color },
+                  ]}
+                >
+                  {t}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
         </View>
-      </View>
+      )}
     </>
   );
 }
